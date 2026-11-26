@@ -57,6 +57,23 @@ function install {
   fi
 }
 
+# Hold back AUR python312 until Omarchy's mirror carries core/openssl-3.
+# python312 3.12.16-2 depends on openssl-3, the OpenSSL 3.5 compat package Arch
+# added with openssl 4.1 (2026-11-10). Omarchy's stable mirror snapshot predates
+# it, so yay cannot resolve the dependency and aborts every AUR upgrade. The
+# venvs built on /usr/bin/python3.12 keep working on the installed 3.12.x.
+# The hold lifts itself once the mirror provides openssl-3.
+log "checking python312 hold"
+if pacman -Si openssl-3 >/dev/null 2>&1; then
+  if grep -qx 'IgnorePkg = python312' /etc/pacman.conf; then
+    sudo sed -i '/^IgnorePkg = python312$/d' /etc/pacman.conf
+    log "openssl-3 available, python312 hold removed"
+  fi
+elif ! grep -qx 'IgnorePkg = python312' /etc/pacman.conf; then
+  sudo sed -i '/^\[options\]$/a IgnorePkg = python312' /etc/pacman.conf
+  log "python312 held back until openssl-3 reaches the Omarchy mirror"
+fi
+
 log "installing commandline tools"
 yay --noconfirm
 install package extra/ranger
@@ -78,6 +95,10 @@ install package extra/bind extra/openbsd-netcat extra/traceroute
 install package extra/pdfarranger
 install package extra/nvidia extra/nvidia-settings extra/cuda
 install package multilib/lib32-mesa multilib/lib32-vulkan-intel multilib/lib32-vulkan-radeon multilib/lib32-nvidia-utils
+# 32-bit JACK via PipeWire. Without it, AUR builds needing lib32-jack
+# (lib32-openal -> lib32-portaudio) pull in lib32-jack2 -> jack2, which
+# conflicts with pipewire-jack and aborts the AUR upgrade.
+install package multilib/lib32-pipewire-jack
 install package extra/gst-plugins-good extra/gst-plugins-bad extra/gst-plugins-ugly extra/gst-libav
 install package extra/wine-staging multilib/winetricks
 install package extra/git-lfs
