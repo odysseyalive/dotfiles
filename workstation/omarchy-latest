@@ -1133,15 +1133,26 @@ ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10ec", ATTR{device}=="0x522a",
 fi
 
 # Fix Bluetooth headset mic dropping (AirPods HFP/SCO dies after ~3 s with
-# "SCO packet for unknown connection handle"). btusb turns on USB runtime
-# autosuspend for the Intel AX201 itself (enable_autosuspend=Y), which
-# usbcore autosuspend=-1 does not override, and the suspended adapter loses
-# the SCO link. Takes effect when btusb next loads (reboot).
+# "SCO packet for unknown connection handle"): the Intel AX201 (8087:0026) must
+# not runtime-suspend. systemd's hwdb marks it ID_AUTOSUSPEND=1, and its
+# 60-autosuspend.rules then sets power/control=auto, overriding any earlier
+# rule (the old 50-intel-bluetooth.rules lost to it), so this rule sorts after
+# it. usbcore is built in, so "options usbcore autosuspend=-1" in modprobe.d
+# does nothing; the btusb option below only stops btusb asking for it too.
 log "configuring bluetooth usb autosuspend fix"
+if ! [ -f /etc/udev/rules.d/99-intel-bluetooth-no-autosuspend.rules ]; then
+  echo '# Keep the Intel Bluetooth adapter awake so headset (HFP/SCO) mics stay up.
+# Must sort after systemd 60-autosuspend.rules, which sets power/control=auto from hwdb.
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="8087", ATTR{idProduct}=="0026", ATTR{power/control}="on"' | sudo tee /etc/udev/rules.d/99-intel-bluetooth-no-autosuspend.rules >/dev/null
+  sudo udevadm control --reload-rules
+  for _bt in /sys/bus/usb/devices/*; do
+    [ "$(cat "$_bt/idVendor" 2>/dev/null):$(cat "$_bt/idProduct" 2>/dev/null)" = "8087:0026" ] &&
+      echo on | sudo tee "$_bt/power/control" >/dev/null
+  done
+  log "intel bluetooth usb autosuspend disabled"
+fi
 if ! [ -f /etc/modprobe.d/btusb-no-autosuspend.conf ]; then
-  echo '# Keep the Bluetooth adapter awake so headset (HFP/SCO) mics stay up
-options btusb enable_autosuspend=0' | sudo tee /etc/modprobe.d/btusb-no-autosuspend.conf >/dev/null
-  log "btusb autosuspend disabled (applies after reboot)"
+  echo 'options btusb enable_autosuspend=0' | sudo tee /etc/modprobe.d/btusb-no-autosuspend.conf >/dev/null
 fi
 
 # Xvfb wrapper: Xvfb's GLX asks libglvnd for a default GBM EGL display, which
