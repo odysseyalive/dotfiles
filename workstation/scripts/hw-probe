@@ -18,7 +18,9 @@
 #
 # The report is meant to be committed (workstation/hw/<model>/), and this repo
 # is public, so MAC addresses, partition UUIDs, serial numbers and the hostname
-# are masked before the file is closed. Check the report before committing it.
+# are masked before the file is closed (bluez node names carry the MAC with
+# underscores, and headset names often carry the owner's name). Check the
+# report before committing it.
 
 set -uo pipefail
 
@@ -247,7 +249,8 @@ exec 3>&-
 # Mask identifiers before anything leaves this machine.
 host=$(hostname -s 2>/dev/null)
 sed -i -E \
-  -e 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/XX:XX:XX:XX:XX:XX/g' \
+  -e 's/([0-9A-Fa-f]{2}[:_-]){5}[0-9A-Fa-f]{2}/XX:XX:XX:XX:XX:XX/g' \
+  -e "s/[[:alpha:]]+['’]s (AirPods|Headphones|Buds|Earbuds|iPhone|Phone|Keyboard|Mouse)/<owner>'s \\1/g" \
   -e 's/(PART)?UUID=[^ ]+/\1UUID=<masked>/g' \
   -e 's/^([[:space:]]*serial:).*/\1 <masked>/' \
   -e 's/^([[:space:]]*description: .*) [A-Z0-9]{8,}$/\1 <serial masked>/' \
