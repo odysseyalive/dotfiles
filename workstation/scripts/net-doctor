@@ -190,8 +190,15 @@ if [ "$LINKTYPE" = wifi ] && have iw; then
       if have pactl; then
         BTACTIVE=$(pactl list short sinks 2>/dev/null | awk '/bluez_output/ && /RUNNING/{print $2}')
       fi
-      COEX=$(cat /sys/module/iwlwifi/parameters/bt_coex_active 2>/dev/null || echo "?")
-      printf '  bt_coex_active  %s\n' "$COEX"
+      # bt_coex_active is an iwlwifi parameter; other drivers (mt7925e on the
+      # Z13) have no equivalent, so name the driver instead of printing "?".
+      if [ -d /sys/module/iwlwifi ]; then
+        COEX=$(cat /sys/module/iwlwifi/parameters/bt_coex_active 2>/dev/null || echo "?")
+        printf '  bt_coex_active  %s\n' "$COEX"
+      else
+        WDRV=$(basename "$(readlink -f "/sys/class/net/$DEV/device/driver" 2>/dev/null)" 2>/dev/null)
+        printf '  wifi driver     %s\n' "${WDRV:-?}"
+      fi
       if [ -n "$BTACTIVE" ]; then
         printf '  active BT audio %s\n' "$BTACTIVE"
         note_bad "Bluetooth audio is streaming while Wi-Fi is on 2.4 GHz -- they share one radio."

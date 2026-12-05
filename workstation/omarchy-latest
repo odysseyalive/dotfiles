@@ -93,8 +93,22 @@ install package extra/gdb extra/ltrace
 install package extra/htop extra/tree
 install package extra/bind extra/openbsd-netcat extra/traceroute
 install package extra/pdfarranger
-install package extra/nvidia extra/nvidia-settings extra/cuda
-install package multilib/lib32-mesa multilib/lib32-vulkan-intel multilib/lib32-vulkan-radeon multilib/lib32-nvidia-utils
+# NVIDIA and CUDA only where an NVIDIA GPU can be present. The T490 drives a
+# Thunderbolt Quadro that disappears whenever the eGPU is powered off, so
+# omarchy-hw-nvidia alone would skip it there; the DMI gate keeps it on the
+# T490 without anyone remembering a flag. On other machines, YADR_EGPU=1
+# installs it for an eGPU that is off. The voxtype eGPU drop-in reuses this.
+yadr_nvidia=
+if grep -qi 'ThinkPad T490' /sys/class/dmi/id/product_version 2>/dev/null ||
+  omarchy-hw-nvidia 2>/dev/null || [ -n "${YADR_EGPU:-}" ]; then
+  yadr_nvidia=1
+fi
+if [ -n "$yadr_nvidia" ]; then
+  install package extra/nvidia extra/nvidia-settings extra/cuda multilib/lib32-nvidia-utils
+else
+  log "no NVIDIA GPU expected (not the T490, none detected, YADR_EGPU unset); skipping nvidia and cuda"
+fi
+install package multilib/lib32-mesa multilib/lib32-vulkan-intel multilib/lib32-vulkan-radeon
 # 32-bit JACK via PipeWire. Without it, AUR builds needing lib32-jack
 # (lib32-openal -> lib32-portaudio) pull in lib32-jack2 -> jack2, which
 # conflicts with pipewire-jack and aborts the AUR upgrade.
@@ -884,7 +898,9 @@ esac
 # little free, large-v3-turbo aborts in ggml (ErrorOutOfDeviceMemory) and the
 # recording is lost. The worker re-reads whisper.gpu_device from config.toml on
 # every spawn (gpu_isolation), so steering it here needs no daemon restart.
-# Vulkan device order with the eGPU bound: 0 = NVIDIA, 1 = Intel iGPU.
+# Vulkan device order with the eGPU bound: 0 = NVIDIA, 1 = the iGPU. With no
+# NVIDIA device bound (eGPU off, or a machine without one such as the Z13's
+# Radeon 8060S), the iGPU is the only device and gpu_device stays 0.
 min_free_mib=2500
 gpu_device=0
 if ls -d /sys/bus/pci/drivers/nvidia/0000:* >/dev/null 2>&1; then
@@ -958,12 +974,20 @@ mkdir -p ~/.cache
 # off without restarting voxtype. The OSD inherits the environment and would
 # otherwise hold the eGPU open forever, so GTK is kept on software rendering.
 voxtype config set whisper.gpu_isolation true >/dev/null 2>&1 || true
-mkdir -p ~/.config/systemd/user/voxtype.service.d
-cat >~/.config/systemd/user/voxtype.service.d/egpu.conf <<'EOF'
+# Same gate as the NVIDIA packages, not a render-node count: with the eGPU off
+# the T490 shows a single renderD128, and a count would drop the drop-in on a
+# re-run. Where no eGPU can appear, remove a stale copy instead.
+if [ -n "$yadr_nvidia" ]; then
+  mkdir -p ~/.config/systemd/user/voxtype.service.d
+  cat >~/.config/systemd/user/voxtype.service.d/egpu.conf <<'EOF'
 # yadrlite: prefer the Thunderbolt eGPU for transcription when it is present.
 [Service]
 Environment=DRI_PRIME=1 GSK_RENDERER=cairo GDK_DISABLE=gl,vulkan
 EOF
+elif [ -f ~/.config/systemd/user/voxtype.service.d/egpu.conf ]; then
+  rm -f ~/.config/systemd/user/voxtype.service.d/egpu.conf
+  log "removed voxtype egpu.conf: no eGPU expected on this machine"
+fi
 # voxtype-ptt-start asks for large-v3-turbo while the eGPU is up. The daemon
 # silently falls back to the default model unless the override is both
 # downloaded and listed in available_models (not settable via `config set`).
@@ -1112,47 +1136,54 @@ LUA
   fi
 fi
 
-# Fix Lenovo dock USB autosuspend loop (VIA Labs USB 3.1 hub)
-# Prevents kernel from repeatedly trying to enumerate/suspend dock ports
-log "configuring lenovo dock usb fix"
-if ! [ -f /etc/udev/rules.d/50-lenovo-dock.rules ]; then
-  echo '# Disable autosuspend for Lenovo dock USB hub (VIA Labs)
+# The dock, card reader and Bluetooth fixes below are for the T490 and the
+# Lenovo TB3 dock it lives on. Gated on DMI like the speaker tuning, so they
+# are not written on other machines.
+if grep -qi 'ThinkPad T490' /sys/class/dmi/id/product_version 2>/dev/null; then
+  # Fix Lenovo dock USB autosuspend loop (VIA Labs USB 3.1 hub)
+  # Prevents kernel from repeatedly trying to enumerate/suspend dock ports
+  log "configuring lenovo dock usb fix"
+  if ! [ -f /etc/udev/rules.d/50-lenovo-dock.rules ]; then
+    echo '# Disable autosuspend for Lenovo dock USB hub (VIA Labs)
 ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="17ef", ATTR{idProduct}=="307f", ATTR{power/control}="on"' | sudo tee /etc/udev/rules.d/50-lenovo-dock.rules >/dev/null
-  sudo udevadm control --reload-rules
-  log "lenovo dock usb udev rule installed"
-fi
+    sudo udevadm control --reload-rules
+    log "lenovo dock usb udev rule installed"
+  fi
 
-# Fix Realtek RTS522A card reader autosuspend (microSD not detected)
-# Kernel power management suspends the PCI card reader, preventing card detection
-log "configuring card reader power fix"
-if ! [ -f /etc/udev/rules.d/50-realtek-card-reader.rules ]; then
-  echo '# Disable autosuspend for Realtek RTS522A PCI-E card reader
+  # Fix Realtek RTS522A card reader autosuspend (microSD not detected)
+  # Kernel power management suspends the PCI card reader, preventing card detection
+  log "configuring card reader power fix"
+  if ! [ -f /etc/udev/rules.d/50-realtek-card-reader.rules ]; then
+    echo '# Disable autosuspend for Realtek RTS522A PCI-E card reader
 ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10ec", ATTR{device}=="0x522a", ATTR{power/control}="on"' | sudo tee /etc/udev/rules.d/50-realtek-card-reader.rules >/dev/null
-  sudo udevadm control --reload-rules
-  log "realtek card reader udev rule installed"
-fi
+    sudo udevadm control --reload-rules
+    log "realtek card reader udev rule installed"
+  fi
 
-# Fix Bluetooth headset mic dropping (AirPods HFP/SCO dies after ~3 s with
-# "SCO packet for unknown connection handle"): the Intel AX201 (8087:0026) must
-# not runtime-suspend. systemd's hwdb marks it ID_AUTOSUSPEND=1, and its
-# 60-autosuspend.rules then sets power/control=auto, overriding any earlier
-# rule (the old 50-intel-bluetooth.rules lost to it), so this rule sorts after
-# it. usbcore is built in, so "options usbcore autosuspend=-1" in modprobe.d
-# does nothing; the btusb option below only stops btusb asking for it too.
-log "configuring bluetooth usb autosuspend fix"
-if ! [ -f /etc/udev/rules.d/99-intel-bluetooth-no-autosuspend.rules ]; then
-  echo '# Keep the Intel Bluetooth adapter awake so headset (HFP/SCO) mics stay up.
+  # Fix Bluetooth headset mic dropping (AirPods HFP/SCO dies after ~3 s with
+  # "SCO packet for unknown connection handle"): the Intel AX201 (8087:0026) must
+  # not runtime-suspend. systemd's hwdb marks it ID_AUTOSUSPEND=1, and its
+  # 60-autosuspend.rules then sets power/control=auto, overriding any earlier
+  # rule (the old 50-intel-bluetooth.rules lost to it), so this rule sorts after
+  # it. usbcore is built in, so "options usbcore autosuspend=-1" in modprobe.d
+  # does nothing; the btusb option below only stops btusb asking for it too.
+  log "configuring bluetooth usb autosuspend fix"
+  if ! [ -f /etc/udev/rules.d/99-intel-bluetooth-no-autosuspend.rules ]; then
+    echo '# Keep the Intel Bluetooth adapter awake so headset (HFP/SCO) mics stay up.
 # Must sort after systemd 60-autosuspend.rules, which sets power/control=auto from hwdb.
 ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="8087", ATTR{idProduct}=="0026", ATTR{power/control}="on"' | sudo tee /etc/udev/rules.d/99-intel-bluetooth-no-autosuspend.rules >/dev/null
-  sudo udevadm control --reload-rules
-  for _bt in /sys/bus/usb/devices/*; do
-    [ "$(cat "$_bt/idVendor" 2>/dev/null):$(cat "$_bt/idProduct" 2>/dev/null)" = "8087:0026" ] &&
-      echo on | sudo tee "$_bt/power/control" >/dev/null
-  done
-  log "intel bluetooth usb autosuspend disabled"
-fi
-if ! [ -f /etc/modprobe.d/btusb-no-autosuspend.conf ]; then
-  echo 'options btusb enable_autosuspend=0' | sudo tee /etc/modprobe.d/btusb-no-autosuspend.conf >/dev/null
+    sudo udevadm control --reload-rules
+    for _bt in /sys/bus/usb/devices/*; do
+      [ "$(cat "$_bt/idVendor" 2>/dev/null):$(cat "$_bt/idProduct" 2>/dev/null)" = "8087:0026" ] &&
+        echo on | sudo tee "$_bt/power/control" >/dev/null
+    done
+    log "intel bluetooth usb autosuspend disabled"
+  fi
+  # A module option cannot be scoped to one device: this applies to every
+  # adapter btusb drives, which is why it stays inside the T490 gate.
+  if ! [ -f /etc/modprobe.d/btusb-no-autosuspend.conf ]; then
+    echo 'options btusb enable_autosuspend=0' | sudo tee /etc/modprobe.d/btusb-no-autosuspend.conf >/dev/null
+  fi
 fi
 
 # Xvfb wrapper: Xvfb's GLX asks libglvnd for a default GBM EGL display, which

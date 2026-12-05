@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# hw-probe - record what this machine's hardware actually is, before any fix.
+#
+# Written for bringing `omarchy-latest` to the ASUS ROG Flow Z13 (GZ302EA).
+# Every Z13 workaround found online is dated and kernel-specific; this report
+# is the evidence each GZ302 block in omarchy-latest is gated on, so the script
+# never ships a workaround the running kernel no longer needs.
+# Plan: plan/gz302-omarchy-compat-2026-12-04.md, Section A.
+#
+# Read-only: it changes no configuration and installs nothing. Missing tools
+# are reported with the package that provides them. A few reads need root
+# (kernel log); it uses `sudo -n` and says so when that is refused.
+#
+# Usage: hw-probe [--s2idle] [--no-keys]
+#   --s2idle   also run AMD's amd-s2idle suspend test (suspends the machine)
+#   --no-keys  skip the interactive side-key capture with wev
+# Writes ~/hw-probe-<product>-<date>.txt and prints its path.
+#
+# The report is meant to be committed (workstation/hw/<model>/), and this repo
+# is public, so MAC addresses, partition UUIDs, serial numbers and the hostname
+# are masked before the file is closed. Check the report before committing it.
+
+set -uo pipefail
+
+RUN_S2IDLE=0
+CAPTURE_KEYS=1
+for arg in "$@"; do
+  case "$arg" in
+    --s2idle) RUN_S2IDLE=1 ;;
+    --no-keys) CAPTURE_KEYS=0 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) printf 'hw-probe: unknown option %s\n' "$arg" >&2; exit 2 ;;
+  esac
+done
+
+product=$(tr -c 'A-Za-z0-9._-' '_' </sys/class/dmi/id/product_name 2>/dev/null | sed 's/_*$//')
+OUT="$HOME/hw-probe-${product:-host}-$(date +%Y-%m-%d-%H%M%S).txt"
+exec 3>"$OUT"
+
+have() { command -v "$1" >/dev/null 2>&1; }
+section() { printf '\n===== %s =====\n' "$1" >&3; printf '  %s\n' "$1"; }
+# run LABEL CMD... : record the command line, its output and its exit status.
+run() {
+  local label="$1"; shift
+  printf '\n--- %s\n$ %s\n' "$label" "$*" >&3
+  "$@" >&3 2>&1
+  local rc=$?
+  [ "$rc" -eq 0 ] || printf '[exit %s]\n' "$rc" >&3
+}
+missing() { printf '\n--- %s\n[not installed: %s (package %s)]\n' "$1" "$2" "$3" >&3; }
+dmi() { cat "/sys/class/dmi/id/$1" 2>/dev/null || echo '?'; }
+
+# Kernel log: dmesg is restricted to root on this setup (kernel.dmesg_restrict=1).
+klog() {
+  if dmesg >/dev/null 2>&1; then dmesg
+  elif sudo -n true 2>/dev/null; then sudo -n dmesg
+  else journalctl -k -b --no-pager -o short-monotonic 2>/dev/null
+  fi
+}
+
+printf 'hw-probe report\nwritten %s\n' "$(date -Is)" >&3
+printf 'hw-probe: writing %s\n' "$OUT"
+
+# ------------------------------------------------------------------ identity --
+section "Machine"
+{
+  printf 'sys_vendor      %s\n' "$(dmi sys_vendor)"
+  printf 'product_name    %s\n' "$(dmi product_name)"
+  printf 'product_version %s\n' "$(dmi product_version)"
+  printf 'product_family  %s\n' "$(dmi product_family)"
+  printf 'board_name      %s\n' "$(dmi board_name)"
+  printf 'bios_vendor     %s\n' "$(dmi bios_vendor)"
+  printf 'bios_version    %s\n' "$(dmi bios_version)"
+  printf 'bios_date       %s\n' "$(dmi bios_date)"
+} >&3
+# The gates omarchy-latest uses, evaluated here so the report shows which
+# hardware blocks would run on this machine.
+for gate in omarchy-hw-asus-rog omarchy-hw-nvidia; do
+  if have "$gate"; then
+    if "$gate" >/dev/null 2>&1; then printf '%-22s true\n' "$gate" >&3
+    else printf '%-22s false\n' "$gate" >&3; fi
+  fi
+done
+if have omarchy-hw-match; then
+  if omarchy-hw-match GZ302 >/dev/null 2>&1; then r=true; else r=false; fi
+  printf '%-22s %s\n' 'omarchy-hw-match GZ302' "$r" >&3
+fi
+
+section "Kernel and packages"
+run "kernel" uname -r
+run "packages" pacman -Q linux linux-firmware asusctl iio-sensor-proxy alsa-tools
+run "mirror" grep -v '^#' /etc/pacman.d/mirrorlist
+run "cmdline" cat /proc/cmdline
+
+# ----------------------------------------------------------------- devices ---
+section "USB devices"
+run "lsusb" lsusb
+{
+  printf '\n--- GZ302 USB IDs\n'
+  for id in 0b05:1a30 0b05:18c6 13d3:3608; do
+    if lsusb -d "$id" >/dev/null 2>&1; then printf 'present  %s\n' "$id"
+    else printf 'absent   %s\n' "$id"; fi
+  done
+  # The folio keyboard wedged in its ITE bootloader shows up as 048d:89db;
+  # it can only be recovered with ASUS's Windows tool (bazzite #4939).
+  if lsusb -d 048d:89db >/dev/null 2>&1; then
+    printf 'ALERT    048d:89db  folio keyboard is in its ITE bootloader\n'
+  fi
+} >&3
+if lsusb -d 048d:89db >/dev/null 2>&1; then
+  printf '  ALERT: folio keyboard is stuck in its ITE bootloader (048d:89db)\n'
+fi
+
+section "PCI devices (network, audio, display)"
+# Print the whole record (the device line plus its indented driver lines) for
+# each network, audio and display class.
+run "lspci -nnk" bash -c "lspci -nnk | awk '/^[^ \t]/{keep = /Network|Ethernet|Wireless|Audio|Multimedia|VGA|Display|3D/} keep'"
+
+section "Audio"
+run "cards" cat /proc/asound/cards
+run "capture devices" arecord -l
+{
+  # snd-hda-intel's patch= option takes one entry per snd-hda-intel card, in
+  # that driver's own probe order, so list just those cards in index order.
+  printf '\n--- HDA codecs (snd-hda-intel cards in index order)\n'
+  for codec in /proc/asound/card*/codec#*; do
+    [ -r "$codec" ] || continue
+    card=${codec#/proc/asound/card}; card=${card%%/*}
+    dev=${codec##*#}
+    name=$(sed -n 's/^Codec: //p' "$codec")
+    ssid=$(sed -n 's/^Subsystem Id: //p' "$codec")
+    vid=$(sed -n 's/^Vendor Id: //p' "$codec")
+    printf 'card %s  hwC%sD%s  %-28s vendor %s  subsystem %s\n' \
+      "$card" "$card" "$dev" "$name" "$vid" "$ssid"
+  done
+} >&3
+if have pactl; then
+  run "pulse sources" pactl list short sources
+  # Base volume matters on the GZ302: the ALC294 source reports -60 dB, so
+  # 68% clips and 20-30% is the working range (CachyOS #880).
+  run "source volumes" bash -c "pactl list sources | grep -E '^Source|Name:|Description:|Base Volume|^[[:space:]]+Volume:|Mute:'"
+fi
+
+section "Kernel log (cs35l41, mt7925, hid-multitouch, amdgpu, patch firmware)"
+{
+  printf '\n--- filtered kernel log\n'
+  klog | grep -iE 'cs35l41|mt7925|hid-multitouch|amdgpu|hid-asus|Applying patch firmware|PM: suspend' \
+    || printf '[no matching lines, or the kernel log could not be read]\n'
+} >&3
+
+section "Power and wake"
+run "mem_sleep" cat /sys/power/mem_sleep
+run "acpi wakeup" cat /proc/acpi/wakeup
+{
+  printf '\n--- USB wakeup state for the folio (0b05:1a30)\n'
+  for d in /sys/bus/usb/devices/*; do
+    [ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = "0b05:1a30" ] || continue
+    printf '%s  power/wakeup=%s  power/control=%s\n' "$d" \
+      "$(cat "$d/power/wakeup" 2>/dev/null)" "$(cat "$d/power/control" 2>/dev/null)"
+  done
+  printf 'last wake IRQ: %s\n' "$(cat /sys/power/pm_wakeup_irq 2>/dev/null || echo none)"
+} >&3
+run "asusd" systemctl status --no-pager asusd
+if have asusctl; then run "asusctl profile" asusctl profile -p; fi
+
+section "Wi-Fi and Bluetooth modules"
+for m in mt7925e iwlwifi btusb; do
+  [ -d "/sys/module/$m" ] || continue
+  run "module $m parameters" bash -c "grep -H . /sys/module/$m/parameters/* 2>/dev/null"
+done
+run "bluetooth controller" bash -c "timeout 3 bluetoothctl show </dev/null | grep -vE 'CHG|NEW|DEL'"
+
+section "Input"
+if have libinput; then
+  run "libinput devices" bash -c "libinput list-devices 2>&1 | grep -E -A3 -i 'GZ302|asus|touchpad|permission|error'"
+else
+  missing "libinput devices" libinput libinput-tools
+fi
+run "event nodes" bash -c "grep -E '^N: Name|^B: KEY' /proc/bus/input/devices"
+
+section "Display"
+if have hyprctl; then run "monitors" hyprctl monitors; fi
+{
+  printf '\n--- connected panels (EDID)\n'
+  # sysfs reports EDID files as size 0, so test the bytes actually read.
+  for e in /sys/class/drm/card*-*/edid; do
+    bytes=$(wc -c <"$e" 2>/dev/null || echo 0)
+    [ "$bytes" -gt 0 ] || continue
+    conn=${e%/edid}; conn=${conn##*/}
+    # The four 18-byte descriptors at offsets 54/72/90/108 carry the panel
+    # name (tag 0xfc) and the unspecified text strings (tag 0xfe), where
+    # laptop panels keep their part number, such as TL134ADXP03.
+    od -An -v -tu1 "$e" | tr -s ' \n' '\n' | sed '/^$/d' | awk -v conn="$conn" -v bytes="$bytes" '
+      { b[NR-1] = $1 }
+      END {
+        out = ""
+        for (d = 54; d <= 108; d += 18) {
+          if (b[d] || b[d+1] || b[d+2] || (b[d+3] != 252 && b[d+3] != 254)) continue
+          s = ""
+          for (i = d + 5; i < d + 18 && b[i] != 10; i++) s = s sprintf("%c", b[i])
+          gsub(/ +$/, "", s)
+          out = out (out ? " | " : "") s
+        }
+        printf "%-16s %s bytes  %s\n", conn, bytes, out
+      }'
+  done
+} >&3
+
+section "Sensors"
+if have monitor-sensor; then
+  run "monitor-sensor (3 s)" timeout 3 monitor-sensor
+else
+  missing "monitor-sensor" monitor-sensor iio-sensor-proxy
+fi
+run "iio devices" bash -c "grep -H . /sys/bus/iio/devices/*/name 2>/dev/null"
+
+# ---------------------------------------------------- interactive extras ---
+if [ "$CAPTURE_KEYS" -eq 1 ] && [ -t 0 ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  section "Side key"
+  if have wev; then
+    printf '  Press the Z13 side key (and any other unknown key) within 8 seconds...\n'
+    printf '\n--- wev key events (8 s)\n' >&3
+    # wev's stdout is a pipe here, so force line buffering or the events are
+    # still in its buffer when timeout kills it.
+    timeout 8 stdbuf -oL wev -f wl_keyboard:key 2>&1 | grep --line-buffered -E 'sym:' >&3 ||
+      printf '[no key pressed]\n' >&3
+  else
+    missing "side key" wev wev
+  fi
+fi
+
+if [ "$RUN_S2IDLE" -eq 1 ]; then
+  section "amd-s2idle"
+  if have amd-s2idle; then
+    # It needs root, asks questions and suspends the machine, so it runs on
+    # the terminal and its output is copied into the report.
+    printf '  amd-s2idle suspends this machine; follow its prompts.\n'
+    printf '\n--- amd-s2idle\n$ sudo amd-s2idle test\n' >&3
+    sudo amd-s2idle test 2>&1 | tee /dev/fd/3
+  else
+    missing "amd-s2idle" amd-s2idle amd-debug-tools
+  fi
+fi
+
+exec 3>&-
+
+# Mask identifiers before anything leaves this machine.
+host=$(hostname -s 2>/dev/null)
+sed -i -E \
+  -e 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/XX:XX:XX:XX:XX:XX/g' \
+  -e 's/(PART)?UUID=[^ ]+/\1UUID=<masked>/g' \
+  -e 's/^([[:space:]]*serial:).*/\1 <masked>/' \
+  -e 's/^([[:space:]]*description: .*) [A-Z0-9]{8,}$/\1 <serial masked>/' \
+  -e 's/(usb-[A-Za-z0-9_]+_)[A-Z0-9]{12,}(-[0-9]+)/\1<serial>\2/g' \
+  "$OUT"
+[ -n "$host" ] && sed -i "s/$host/<host>/g" "$OUT"
+printf 'hw-probe: done. Report: %s\n' "$OUT"
