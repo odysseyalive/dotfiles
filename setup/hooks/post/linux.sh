@@ -33,8 +33,9 @@ fi
 echo "# # Configuring Kitty for Omarchy theme switching"
 mkdir -p ~/.config/kitty
 cat >~/.config/kitty/kitty.conf <<'INNER_EOF'
-# Omarchy theme integration - automatically updates when you switch themes
-include ~/.config/omarchy/current/theme/kitty.conf
+# Omarchy theme integration - automatically updates when you switch themes.
+# Omarchy 4 keeps the current theme in ~/.local/state (no longer ~/.config).
+include ~/.local/state/omarchy/current/theme/kitty.conf
 
 # Add your personal Kitty settings below this line
 # (fonts, keybindings, window settings, etc.)
