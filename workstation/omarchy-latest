@@ -254,28 +254,37 @@ EOF
 # releases used input.conf. Swap Caps Lock/Escape and enable the Chinuk Wawa
 # layout toggle (Alt+Shift). The custom layout FILE itself is installed by the
 # chinuk-wawa-custom-keyboard repo into ~/.config/xkb/symbols/custom.
+# The "custom" layout is only listed when its symbols file exists: xkb rejects
+# the whole keymap if any layout is missing ("Invalid keyboard layout passed").
 log "configuring hyprland keyboard settings"
+kb_layout="us"
+kb_options="caps:swapescape"
+if [ -f ~/.config/xkb/symbols/custom ]; then
+  kb_layout="us,custom"
+  kb_options="caps:swapescape,grp:alt_shift_toggle"
+else
+  log "~/.config/xkb/symbols/custom not found; skipping the Chinuk Wawa layout (install chinuk-wawa-custom-keyboard, then re-run)"
+fi
 if [ -f ~/.config/hypr/input.lua ]; then
-  if ! grep -qF "yadrlite: keyboard overrides" ~/.config/hypr/input.lua; then
-    cat >>~/.config/hypr/input.lua <<'LUA'
+  # Replace any earlier yadrlite block so re-runs pick up the current layout.
+  sed -i '/^-- yadrlite: keyboard overrides$/,/^})$/d' ~/.config/hypr/input.lua
+  sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' ~/.config/hypr/input.lua
+  cat >>~/.config/hypr/input.lua <<LUA
 
 -- yadrlite: keyboard overrides
--- Swap Caps Lock/Escape and toggle the Chinuk Wawa layout with Alt+Shift.
+-- Swap Caps Lock/Escape; with the Chinuk Wawa layout installed, toggle it with Alt+Shift.
 -- Only kb_layout/kb_options are set, so Omarchy's other input defaults remain.
 hl.config({
   input = {
-    kb_layout = "us,custom",
-    kb_options = "caps:swapescape,grp:alt_shift_toggle",
+    kb_layout = "${kb_layout}",
+    kb_options = "${kb_options}",
   },
 })
 LUA
-    log "keyboard overrides added to input.lua"
-  else
-    log "keyboard overrides already present in input.lua"
-  fi
+  log "keyboard overrides written to input.lua (layout: ${kb_layout})"
 elif [ -f ~/.config/hypr/input.conf ]; then
   # Legacy pre-Omarchy-4 config.
-  sed -i 's/^[[:space:]]*kb_options[[:space:]]*=.*/  kb_options = caps:swapescape,grp:alt_shift_toggle/' ~/.config/hypr/input.conf
+  sed -i "s/^[[:space:]]*kb_options[[:space:]]*=.*/  kb_options = ${kb_options}/" ~/.config/hypr/input.conf
 fi
 if pgrep -x "Hyprland" >/dev/null; then
   hyprctl reload
