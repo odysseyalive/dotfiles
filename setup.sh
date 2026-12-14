@@ -296,7 +296,7 @@ run_brewfile() {
   if [ -f "$_bf" ]; then
     if command -v brew >/dev/null 2>&1; then
       echo "==> Installing packages from $(basename "$_bf")"
-      brew bundle --file="$_bf" --no-lock
+      brew bundle --file="$_bf"
     else
       echo "  ! Skipping $(basename "$_bf") (Homebrew not installed)"
     fi

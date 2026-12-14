@@ -62,6 +62,11 @@ Or use the shorthand alias:
 zsh ~/.yadrlite/setup.zsh omarchy
 ```
 
+For a full Omarchy workstation, run the bootstrap from step 1 above, then the workstation script. It runs `setup.zsh omarchy` itself, so it is not needed separately:
+```sh
+bash ~/.yadrlite/workstation/omarchy-latest
+```
+
 ### Headless Servers / Linux without zsh
 For headless servers and remote Linux hosts where zsh isn't installed (and you don't want to pull in Homebrew either), use the headless flow. Both bootstrap and management run under bash; no zsh dependency anywhere.
 

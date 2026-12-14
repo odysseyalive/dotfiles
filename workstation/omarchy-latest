@@ -36,7 +36,7 @@ function install {
       cnt=3
       pacname=$(echo $package | sed 's/^[^/]*\///')
       while [ $cnt -gt 0 ]; do
-        if pacman -Qqe | grep $pacname; then
+        if pacman -Qq "$pacname" >/dev/null 2>&1; then
           break
         else
           if [[ $_type == "flatpak" ]]; then
@@ -48,7 +48,7 @@ function install {
         fi
         let "cnt-=1"
       done
-      if ! pacman -Qqe | grep $pacname && [[ $_type != "flatpak" ]]; then
+      if ! pacman -Qq "$pacname" >/dev/null 2>&1 && [[ $_type != "flatpak" ]]; then
         log "There was a problem installing ${package}.  Please make sure this package exists."
       fi
     done
@@ -56,6 +56,26 @@ function install {
     log "Warning! Passed variable is not an array".
   fi
 }
+
+# A new machine is set up in two steps. First bootstrap YADRLite, which clones
+# ~/.yadrlite and installs Homebrew and its zsh:
+#   /bin/sh -c "`curl -fsSL https://raw.githubusercontent.com/odysseyalive/dotfiles/master/install.sh`"
+# then run this script: bash ~/.yadrlite/workstation/omarchy-latest
+#
+# The repo root (this script lives in workstation/), so files are installed from
+# the checkout being run rather than whatever commit ~/.yadrlite is on. Set
+# before the script changes directory, so a relative invocation still resolves.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -f "$SCRIPT_DIR/setup.zsh" ]; then
+  YADR_DIR="$SCRIPT_DIR"
+elif [ -f ~/.yadrlite/setup.zsh ]; then
+  YADR_DIR=~/.yadrlite
+else
+  # Stop before changing anything if step one has not run.
+  echo "YADRLite is not installed in ~/.yadrlite. Run install.sh first:" >&2
+  echo '  /bin/sh -c "`curl -fsSL https://raw.githubusercontent.com/odysseyalive/dotfiles/master/install.sh`"' >&2
+  exit 1
+fi
 
 # Hold back AUR python312 until Omarchy's mirror carries core/openssl-3.
 # python312 3.12.16-2 depends on openssl-3, the OpenSSL 3.5 compat package Arch
@@ -154,8 +174,20 @@ curl -s https://erb.pw/get-syncterm.sh | bash
 # Installing configuration
 # # # # # # # # # # # # # # #
 log "installing custom configuration"
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/odysseyalive/dotfiles/master/setup)"
-bash ~/.yadrlite/setup omarchy
+# install.sh puts Homebrew on PATH through ~/.zshrc, which this shell has not
+# read when it runs in the terminal install.sh used; without brew, setup.zsh
+# skips the Brewfiles.
+if ! command -v brew >/dev/null && [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+  eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+fi
+zsh "$YADR_DIR/setup.zsh" omarchy
+
+# setup.zsh copies the repo's kitty.conf over the Omarchy theme include its
+# Linux hook writes first, so kitty would stop following theme changes. Point
+# the copied config's theme include at Omarchy's current theme instead.
+if ! grep -qF 'omarchy/current/theme/kitty.conf' ~/.config/kitty/kitty.conf 2>/dev/null; then
+  sed -i 's@^include ./dark-theme.auto.conf$@include ~/.local/state/omarchy/current/theme/kitty.conf@' ~/.config/kitty/kitty.conf
+fi
 
 # Enable SSH agent for passphrase caching
 log "configuring ssh-agent"
@@ -863,9 +895,6 @@ fi
 # the current output, and every other stage is held at 100%
 log "installing one-knob volume control script"
 mkdir -p ~/.local/bin
-# The repo root (this script lives in workstation/), so files are installed from
-# the checkout being run rather than whatever commit ~/.yadrlite is on.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -f "$SCRIPT_DIR/workstation/scripts/omarchy-volume" ]; then
   cp "$SCRIPT_DIR/workstation/scripts/omarchy-volume" ~/.local/bin/omarchy-volume
 elif [ -f ~/.yadrlite/workstation/scripts/omarchy-volume ]; then

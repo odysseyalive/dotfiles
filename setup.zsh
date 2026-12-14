@@ -236,7 +236,7 @@ run_brewfile() {
   if [[ -f "$brewfile_path" ]]; then
     if command -v brew >/dev/null 2>&1; then
       echo "==> Installing packages from $(basename "$brewfile_path")"
-      brew bundle --file="$brewfile_path" --no-lock
+      brew bundle --file="$brewfile_path"
     else
       echo "  ! Skipping $(basename "$brewfile_path") (Homebrew not installed)"
     fi
