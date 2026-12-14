@@ -33,3 +33,7 @@ emacs.d/wl-tmp/
 !vim/autoload/plug.vim
 !vim/vimrc.after
 !vim/vimrc
+
+# Local agent/planning working dirs
+.opencode/
+plan/
