@@ -43,7 +43,7 @@ function install {
             flatpak install flathub --noninteractive -y $package
             break
           else
-            yay -S --noconfirm $package
+            sudo pacman -S --needed --noconfirm $package
           fi
         fi
         let "cnt-=1"
@@ -60,7 +60,8 @@ function install {
 # Hold back AUR python312 until Omarchy's mirror carries core/openssl-3.
 # python312 3.12.16-2 depends on openssl-3, the OpenSSL 3.5 compat package Arch
 # added with openssl 4.1 (2026-11-10). Omarchy's stable mirror snapshot predates
-# it, so yay cannot resolve the dependency and aborts every AUR upgrade. The
+# it, so yay cannot resolve the dependency and aborts every AUR upgrade the user
+# runs by hand. The
 # venvs built on /usr/bin/python3.12 keep working on the installed 3.12.x.
 # The hold lifts itself once the mirror provides openssl-3.
 log "checking python312 hold"
@@ -74,16 +75,24 @@ elif ! grep -qx 'IgnorePkg = python312' /etc/pacman.conf; then
   log "python312 held back until openssl-3 reaches the Omarchy mirror"
 fi
 
+# Packages come only from Omarchy's repo and the official Arch repos. AUR
+# packages are never installed or upgraded here: the user installs them by hand
+# (see the list printed at the end), so pacman, not yay, does all the work.
+# Omarchy's own updater (omarchy update) also upgrades AUR packages, so only
+# its system-package step and migrations run here.
 log "installing commandline tools"
-yay --noconfirm
+if command -v omarchy-update-system-pkgs >/dev/null && command -v omarchy-migrate >/dev/null; then
+  omarchy-update-system-pkgs && omarchy-migrate
+else
+  sudo pacman -Syu --noconfirm
+fi
 install package extra/ranger
 install package extra/kitty
-install package aur/insync
 install package extra/tmux
 install package extra/virtualbox
-install pacakge extra/audacity
+install package extra/audacity
 install package omarchy/lmstudio
-install pacakge extra/virtualbox-host-modules-arch
+install package extra/virtualbox-host-dkms
 install package extra/telegram-desktop
 install package extra/podman extra/buildah
 install package extra/krita-plugin-gmic
@@ -104,34 +113,31 @@ if grep -qi 'ThinkPad T490' /sys/class/dmi/id/product_version 2>/dev/null ||
   yadr_nvidia=1
 fi
 if [ -n "$yadr_nvidia" ]; then
-  install package extra/nvidia extra/nvidia-settings extra/cuda multilib/lib32-nvidia-utils
+  # Omarchy's repo ships its own nvidia-utils, newer than extra's and listed
+  # first in pacman.conf, but no prebuilt nvidia-open. extra/nvidia-open pins
+  # extra's nvidia-utils version, so the two never line up and every upgrade
+  # fails. Use the DKMS module and lib32 utils from Omarchy, as its own
+  # install/hardware/nvidia.sh does.
+  install package omarchy/nvidia-open-dkms extra/nvidia-settings extra/cuda omarchy/lib32-nvidia-utils
 else
   log "no NVIDIA GPU expected (not the T490, none detected, YADR_EGPU unset); skipping nvidia and cuda"
 fi
 install package multilib/lib32-mesa multilib/lib32-vulkan-intel multilib/lib32-vulkan-radeon
-# 32-bit JACK via PipeWire. Without it, AUR builds needing lib32-jack
+# 32-bit JACK via PipeWire. Without it, AUR builds the user runs needing lib32-jack
 # (lib32-openal -> lib32-portaudio) pull in lib32-jack2 -> jack2, which
 # conflicts with pipewire-jack and aborts the AUR upgrade.
 install package multilib/lib32-pipewire-jack
 install package extra/gst-plugins-good extra/gst-plugins-bad extra/gst-plugins-ugly extra/gst-libav
-install package extra/wine-staging multilib/winetricks
+install package extra/wine-staging extra/winetricks
 install package extra/git-lfs
 install package extra/fs-uae
 install package extra/tesseract extra/tesseract-data-eng
-install package aur/inform7-ide aur/lectorte-bin
-install package aur/hplip-plugin
-install package aur/ghostty-git
 install package extra/ttf-cascadia-code-nerd
 install package extra/zoxide
 install package extra/zsh
-install package aur/google-chrome
-install package aur/python-azure-cognitiveservices-speech
+install package omarchy/google-chrome
 install package extra/wtype extra/wl-clipboard extra/libnotify
-install package aur/voxtype-bin
-
-# interactive fiction tools
-# install package aur/inform7-ide-git
-# install package aur/lectrote-bin
+install package omarchy/voxtype-bin
 
 # codecs
 install package extra/libaacs
@@ -1212,10 +1218,17 @@ done
 # "GPU failed probe-time init"). Without the drop-in it worked (2026-10-16).
 # Remove the drop-in from machines that still have it, so a rerun never puts
 # the flags back. See INC-2026-10-09-voxtype-egpu-and-hotplug.
-if [ -f /etc/limine-entry-tool.d/egpu-hotplug.conf ]; then
+# Omarchy 4.6 can move a machine from Limine to systemd-boot
+# (omarchy-boot-switch), which keeps the same parameters in /etc/cmdline.d, so
+# check both and let Omarchy's own helpers rebuild whichever loader is in use.
+if [ -f /etc/limine-entry-tool.d/egpu-hotplug.conf ] || [ -f /etc/cmdline.d/egpu-hotplug.conf ]; then
   log "removing thunderbolt egpu hot-plug kernel parameters"
-  sudo rm -f /etc/limine-entry-tool.d/egpu-hotplug.conf
-  sudo limine-update
+  if command -v omarchy-boot-cmdline >/dev/null && command -v omarchy-boot-rebuild >/dev/null; then
+    sudo omarchy-boot-cmdline unset egpu-hotplug && sudo omarchy-boot-rebuild
+  else
+    sudo rm -f /etc/limine-entry-tool.d/egpu-hotplug.conf
+    sudo limine-update
+  fi
   log "egpu hot-plug kernel parameters removed (reboot required)"
 fi
 
@@ -1290,7 +1303,16 @@ if ! grep -q "ssh/resilience.conf" ~/.ssh/config 2>/dev/null; then
 fi
 
 # clean everything
-yay -Scc --noconfirm
+sudo pacman -Scc --noconfirm
+
+# AUR packages this setup uses but leaves to the user. Install them by hand,
+# e.g. yay -S <name>, and review each PKGBUILD first.
+#   insync                                 Google Drive client
+#   ghostty-git                            Ghostty terminal (git build)
+#   inform7-ide lectrote-bin               interactive fiction tools
+#   hplip-plugin                           HP printer/scanner plugin
+#   python-azure-cognitiveservices-speech  Azure speech SDK
+log "AUR packages are not installed by this script. Install by hand if wanted: insync ghostty-git inform7-ide lectrote-bin hplip-plugin python-azure-cognitiveservices-speech"
 
 log "Installation complete.  Please reboot your system."
 printf "\r# # # # # # # # # # # # # # # # # # # # # # # # # # # # # #\r"
