@@ -548,6 +548,82 @@ if ! grep -qs 'WebRtcAllowInputVolumeAdjustment' ~/.config/chrome-flags.conf; th
 EOF
 fi
 
+# Google Chrome is the dev browser: it opens local staging sites with self-signed
+# certificates and mixed content without interstitials. Chromium stays the
+# default browser (Super+B), so these flags never reach everyday browsing. They
+# live in a user override of the package's desktop entry, not chrome-flags.conf,
+# because the launcher runs the entry's full Exec= line; omarchy-launch-browser
+# keeps only its first word, so a launch through it would drop them.
+if ! grep -qs 'ignore-certificate-errors' ~/.local/share/applications/google-chrome.desktop; then
+  log "installing google chrome dev launcher (ssl bypass)"
+  mkdir -p ~/.local/share/applications
+  cat >~/.local/share/applications/google-chrome.desktop <<'EOF'
+[Desktop Entry]
+Version=1.0
+Name=Google Chrome (dev)
+GenericName=Web Browser
+Comment=Access the Internet (SSL bypass enabled for dev)
+StartupWMClass=google-chrome
+Exec=/usr/bin/google-chrome-stable --ignore-certificate-errors --ignore-ssl-errors --allow-running-insecure-content %U
+StartupNotify=true
+Terminal=false
+Icon=google-chrome
+Type=Application
+Categories=Network;WebBrowser;
+Actions=new-window;new-private-window;
+MimeType=x-scheme-handler/unknown;x-scheme-handler/about;x-scheme-handler/mailto;x-scheme-handler/mms;x-scheme-handler/sms;x-scheme-handler/tel;x-scheme-handler/web+openphone;x-scheme-handler/web+quo;application/pdf;application/rdf+xml;application/rss+xml;application/xhtml+xml;application/xhtml_xml;application/xml;image/gif;image/jpeg;image/png;image/webp;text/html;text/xml;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/google-chrome;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/google-chrome-stable --ignore-certificate-errors --ignore-ssl-errors --allow-running-insecure-content
+
+[Desktop Action new-private-window]
+Name=New Incognito Window
+Exec=/usr/bin/google-chrome-stable --ignore-certificate-errors --ignore-ssl-errors --allow-running-insecure-content --incognito
+EOF
+fi
+
+# Google Chrome extensions, force-installed from the Chrome Web Store into every
+# Chrome profile by managed policy, so a fresh machine needs no clicks and Chrome
+# keeps them updated. /etc/opt/chrome is read by Google Chrome only; Chromium is
+# untouched. Chrome lists them as installed by policy and its UI cannot remove
+# them; delete an ID here and rerun to drop one. Chrome 159 ignores
+# --load-extension (tested 2026-12-14), so Omarchy's unpacked extensions in
+# chrome-flags.conf load in Chromium but not in Chrome.
+#   andejlggejnbmnoikmckpdlmlhlplkmi  Speak based on Azure Speech
+#   aodfoiacnmepndhojccepdcpmehjbham  Session Alive
+#   ddkjiahejlhfcafbddmgiahcphecmpfh  uBlock Origin Lite
+#   ecabifbgmdmgdllomnfinbmaellmclnh  Reader View
+#   fbgcedjacmlbgleddnoacbnijgmiolem  Microsoft Bing Search with Rewards
+#   fcoeoabgfenejglbffodgkkbkcdhcgfn  Claude
+#   fdgfkebogiimcoedlicjlajpkdmockpc  Meta Ads Data Advisor
+#   gfolddmfcichcfnghdchbfgpmgodmkjd  Secure Exam Proctor
+#   hbncepfflbjlodjheojeoidlfaincndm  Prefers Color Scheme Toggle
+#   kbfnbcaeplbcioakkpcpgfkobkghlhen  Grammarly
+#   kejbdjndbnbjgmefkgdddjlbokphdefk  Tag Assistant
+#   kmfikkopdhmbdbkndkamabamlkkgkpod  YouTube Popout Player
+#   lndkfdehjgpnjefojneljjcdebofhhgh  Internet Archive Downloader
+#   noekmgopfaldnjbckdddjbnjcdklcadb  Zoho Books Timer
+#   ghbmnnjooekpmoecnnnilnnbdlolhkhi  Google Docs Offline
+#   gebbhagfogifgggkldgodflihgfeippi  Return YouTube Dislike
+log "installing google chrome extension policy"
+sudo mkdir -p /etc/opt/chrome/policies/managed
+_cws='https://clients2.google.com/service/update2/crx'
+_ids='andejlggejnbmnoikmckpdlmlhlplkmi aodfoiacnmepndhojccepdcpmehjbham
+ddkjiahejlhfcafbddmgiahcphecmpfh ecabifbgmdmgdllomnfinbmaellmclnh
+fbgcedjacmlbgleddnoacbnijgmiolem fcoeoabgfenejglbffodgkkbkcdhcgfn
+fdgfkebogiimcoedlicjlajpkdmockpc gfolddmfcichcfnghdchbfgpmgodmkjd
+hbncepfflbjlodjheojeoidlfaincndm kbfnbcaeplbcioakkpcpgfkobkghlhen
+kejbdjndbnbjgmefkgdddjlbokphdefk kmfikkopdhmbdbkndkamabamlkkgkpod
+lndkfdehjgpnjefojneljjcdebofhhgh noekmgopfaldnjbckdddjbnjcdklcadb
+ghbmnnjooekpmoecnnnilnnbdlolhkhi gebbhagfogifgggkldgodflihgfeippi'
+_list=""
+for _id in $_ids; do
+  _list="${_list:+$_list,}\"$_id;$_cws\""
+done
+echo "{\"ExtensionInstallForcelist\": [$_list]}" | sudo tee /etc/opt/chrome/policies/managed/yadr-extensions.json >/dev/null
+unset _cws _ids _list _id
+
 # Speaker voicing for the ThinkPad T490 built-in speakers. Linux plays them flat
 # ("tiny and deadpan") because it lacks the Dolby convolution Windows applies. We
 # reproduce it natively with PipeWire's builtin convolver (no EasyEffects / third-
