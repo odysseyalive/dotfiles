@@ -1,0 +1,69 @@
+# YADRLite zsh settings.
+#
+# install.sh makes zsh the login shell, but the settings bash gets (Omarchy's
+# rc and bash/bashrc) live in ~/.bashrc, which zsh never reads. This file gives
+# zsh the same settings. setup/hooks/post/core.sh sources it from the top of
+# ~/.zshrc, so lines that hooks or you append to ~/.zshrc later still win.
+
+_yadr_dir="${${(%):-%x}:A:h:h}"
+
+# Omarchy environment, aliases, and functions (the zsh-safe parts of
+# $OMARCHY_PATH/default/bash/rc; its shell, init, and inputrc are bash-only and
+# are replaced by the sections below).
+if [[ -r /usr/share/omarchy/default/bash/env-bootstrap ]]; then
+  source /usr/share/omarchy/default/bash/env-bootstrap
+  source "$OMARCHY_PATH/default/bash/envs"
+  source "$OMARCHY_PATH/default/bash/aliases"
+  for _f in "$OMARCHY_PATH"/default/bash/fns/*(N); do source "$_f"; done
+  unset _f
+fi
+
+# History: shared across terminals and saved as each command runs.
+HISTFILE="$HOME/.zsh_history"
+HISTSIZE=32768
+SAVEHIST=32768
+setopt extended_history inc_append_history share_history
+setopt hist_ignore_dups hist_ignore_space hist_reduce_blanks
+
+# Completion: case-insensitive, menu selection.
+autoload -Uz compinit
+mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+compinit -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump"
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
+zstyle ':completion:*' menu select
+zstyle ':completion:*' list-colors ''
+setopt auto_cd interactive_comments
+unsetopt beep
+
+# Keys: emacs bindings; Up/Down search history by the typed prefix (as
+# Omarchy's inputrc does for bash); Shift-Tab steps back through the menu.
+bindkey -e
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[OA' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+bindkey '^[OB' down-line-or-beginning-search
+bindkey '^[[Z' reverse-menu-complete
+bindkey '^[[H' beginning-of-line
+bindkey '^[[F' end-of-line
+bindkey '^[[3~' delete-char
+bindkey '^[[1;5C' forward-word
+bindkey '^[[1;5D' backward-word
+
+# Tools Omarchy initializes for bash, initialized for zsh.
+command -v mise >/dev/null 2>&1 && eval "$(mise activate zsh)"
+command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init zsh)"
+if command -v fzf >/dev/null 2>&1; then
+  if [[ -r /usr/share/fzf/key-bindings.zsh ]]; then
+    source /usr/share/fzf/key-bindings.zsh
+  else
+    eval "$(fzf --zsh 2>/dev/null)"
+  fi
+fi
+
+# YADRLite settings shared with bash (aliases, EDITOR, TERM, functions).
+# bash/bashrc is kept bash- and zsh-compatible for this reason.
+[[ -r "$_yadr_dir/bash/bashrc" ]] && source "$_yadr_dir/bash/bashrc"
+unset _yadr_dir

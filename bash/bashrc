@@ -1,3 +1,4 @@
+# Shared with zsh: zsh/zshrc sources this file, so keep it bash- and zsh-compatible.
 # list colorfix
 alias ls='ls --color=auto'
 export LS_COLORS=

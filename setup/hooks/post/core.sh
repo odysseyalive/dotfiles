@@ -3,6 +3,21 @@
 
 SHELL_RC=$(get_shell_rc)
 
+# zsh gets YADRLite's settings (history, completion, Omarchy and bash/bashrc
+# aliases) from $YADR_DIR/zsh/zshrc. The source line goes FIRST in ~/.zshrc so
+# everything appended below it -- by hooks or by hand -- still overrides it.
+# Written through cat (not mv) so a symlinked ~/.zshrc stays a symlink.
+if [ "$SHELL_RC" = "$HOME/.zshrc" ] && ! grep -qF "$YADR_DIR/zsh/zshrc" "$SHELL_RC" 2>/dev/null; then
+  _zshrc_tmp="$(mktemp)"
+  {
+    echo "# YADRLite zsh settings (keep first; your own settings go below)"
+    echo "[ -r \"$YADR_DIR/zsh/zshrc\" ] && source \"$YADR_DIR/zsh/zshrc\""
+    [ -s "$SHELL_RC" ] && echo '' && cat "$SHELL_RC"
+  } >"$_zshrc_tmp"
+  cat "$_zshrc_tmp" >"$SHELL_RC"
+  rm -f "$_zshrc_tmp"
+fi
+
 if ! grep -q 'export PATH="$HOME/.local/bin' "$SHELL_RC" 2>/dev/null; then
   echo '' >>"$SHELL_RC"
   echo '# Local binaries' >>"$SHELL_RC"

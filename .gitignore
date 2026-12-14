@@ -18,6 +18,7 @@ vim/spell/*
 vimrc.after
 vimrc
 zshrc
+!/zsh/zshrc
 
 # Emacs generated files (keep config, ignore runtime)
 emacs.d/elpa/
