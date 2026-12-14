@@ -233,6 +233,8 @@ run_hook() {
 
 run_brewfile() {
   local brewfile_path="$1"
+  # Homebrew is macOS-only; Linux and FreeBSD get packages from the system.
+  [[ "$OS_LOWER" == "macos" ]] || return 0
   if [[ -f "$brewfile_path" ]]; then
     if command -v brew >/dev/null 2>&1; then
       echo "==> Installing packages from $(basename "$brewfile_path")"

@@ -4,9 +4,11 @@
 # Initial Installation Bootstrap
 # # # # # # # # # # # # # # #
 #
-# Default (workstation) flow: installs Homebrew if missing, installs Git
-# and Zsh via Homebrew, sets Zsh as your default shell, then symlinks
-# dotfiles into $HOME.
+# Default (workstation) flow: on macOS, installs Homebrew if missing and
+# installs Git and Zsh via Homebrew. On Linux and FreeBSD, installs any
+# missing Git and Zsh with the system package manager and never touches
+# Homebrew. Then sets Zsh as your default shell and symlinks dotfiles
+# into $HOME.
 #
 # Headless flow (`--headless` or YADR_HEADLESS=1): skips Homebrew, skips
 # Zsh install, skips chsh, and writes shell config to ~/.bashrc instead
@@ -69,24 +71,20 @@ if [ "$HEADLESS" = "1" ]; then
     echo "  Alpine:         sudo apk add git"
     exit 1
   fi
-else
+elif [ "$(uname)" = "Darwin" ]; then
   # Ensure Homebrew is installed and available
   if ! command -v brew >/dev/null 2>&1; then
     if [ -f "/opt/homebrew/bin/brew" ]; then
       eval "$(/opt/homebrew/bin/brew shellenv)"
     elif [ -f "/usr/local/bin/brew" ]; then
       eval "$(/usr/local/bin/brew shellenv)"
-    elif [ -f "/home/linuxbrew/.linuxbrew/bin/brew" ]; then
-      eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
     else
-      echo "Homebrew not found. Installing Homebrew (supports macOS and Linux)..."
+      echo "Homebrew not found. Installing Homebrew..."
       /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
       if [ -f "/opt/homebrew/bin/brew" ]; then
         eval "$(/opt/homebrew/bin/brew shellenv)"
       elif [ -f "/usr/local/bin/brew" ]; then
         eval "$(/usr/local/bin/brew shellenv)"
-      elif [ -f "/home/linuxbrew/.linuxbrew/bin/brew" ]; then
-        eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
       fi
     fi
   fi
@@ -103,6 +101,46 @@ else
   if [ "$SHELL" != "$BREW_ZSH" ]; then
     echo "Changing default shell to Homebrew Zsh..."
     chsh -s "$BREW_ZSH"
+  fi
+else
+  # Linux / FreeBSD: use the system package manager, never Homebrew.
+  missing=""
+  command -v git >/dev/null 2>&1 || missing="$missing git"
+  command -v zsh >/dev/null 2>&1 || missing="$missing zsh"
+  if [ -n "$missing" ]; then
+    echo "Installing$missing with the system package manager..."
+    # $missing is a word list on purpose.
+    # shellcheck disable=SC2086
+    if command -v pacman >/dev/null 2>&1; then
+      sudo pacman -S --needed --noconfirm $missing
+    elif command -v apt-get >/dev/null 2>&1; then
+      sudo apt-get update && sudo apt-get install -y $missing
+    elif command -v dnf >/dev/null 2>&1; then
+      sudo dnf install -y $missing
+    elif command -v zypper >/dev/null 2>&1; then
+      sudo zypper install -y $missing
+    elif command -v apk >/dev/null 2>&1; then
+      sudo apk add $missing
+    elif command -v pkg >/dev/null 2>&1; then
+      sudo pkg install -y $missing
+    else
+      echo "No supported package manager found. Install$missing yourself and re-run."
+      exit 1
+    fi
+  fi
+
+  SYS_ZSH="$(command -v zsh)"
+  if [ -z "$SYS_ZSH" ]; then
+    echo "'zsh' is still not on PATH. Installation failed."
+    exit 1
+  fi
+  if ! grep -qx "$SYS_ZSH" /etc/shells 2>/dev/null; then
+    echo "Authorizing $SYS_ZSH in /etc/shells..."
+    echo "$SYS_ZSH" | sudo tee -a /etc/shells >/dev/null
+  fi
+  if [ "$(basename "${SHELL:-}")" != "zsh" ]; then
+    echo "Changing default shell to $SYS_ZSH..."
+    chsh -s "$SYS_ZSH"
   fi
 fi
 
@@ -231,8 +269,6 @@ if command -v brew >/dev/null 2>&1; then
     echo "eval \"\$(/opt/homebrew/bin/brew shellenv)\"" >>"$SHELL_RC"
   elif [ -f "/usr/local/bin/brew" ] && ! grep -q "eval \"\$(/usr/local/bin/brew shellenv)\"" "$SHELL_RC" 2>/dev/null; then
     echo "eval \"\$(/usr/local/bin/brew shellenv)\"" >>"$SHELL_RC"
-  elif [ -f "/home/linuxbrew/.linuxbrew/bin/brew" ] && ! grep -q "eval \"\$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)\"" "$SHELL_RC" 2>/dev/null; then
-    echo "eval \"\$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)\"" >>"$SHELL_RC"
   fi
 fi
 

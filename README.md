@@ -2,7 +2,7 @@
 
 ![Setup Demo](assets/demo.gif)
 
-YADRLite is a highly-modular, lightning-fast dotfiles collection designed for cross-platform portability. Built on top of **Homebrew** and **Zsh**, it provides a unified configuration experience across macOS and Linux without the brittle OS-detection scripts.
+YADRLite is a highly-modular, lightning-fast dotfiles collection designed for cross-platform portability. Built on **Zsh** (with **Homebrew** on macOS only), it provides a unified configuration experience across macOS and Linux without the brittle OS-detection scripts.
 
 It provisions modern, GPU-accelerated terminals, intelligent tiling window managers, and powerful IDE-like Neovim setups out of the box.
 
@@ -20,7 +20,7 @@ The router simply looks for `<feature>.Brewfile` bundles and `hooks/pre/<feature
 Requirements: [git](https://git-scm.com/downloads)
 
 1. **Bootstrap the environment:**
-This single command installs Homebrew (if missing), updates Git and Zsh, sets your default shell, and clones the repository.
+This single command installs Git and Zsh if missing (via Homebrew on macOS, via your system package manager on Linux; Homebrew is never installed on Linux), sets your default shell, and clones the repository.
 ```sh
 /bin/sh -c "`curl -fsSL https://raw.githubusercontent.com/odysseyalive/dotfiles/master/install.sh`"
 ```

@@ -58,7 +58,7 @@ function install {
 }
 
 # A new machine is set up in two steps. First bootstrap YADRLite, which clones
-# ~/.yadrlite and installs Homebrew and its zsh:
+# ~/.yadrlite and makes the system zsh your shell (no Homebrew on Linux):
 #   /bin/sh -c "`curl -fsSL https://raw.githubusercontent.com/odysseyalive/dotfiles/master/install.sh`"
 # then run this script: bash ~/.yadrlite/workstation/omarchy-latest
 #
@@ -174,12 +174,6 @@ curl -s https://erb.pw/get-syncterm.sh | bash
 # Installing configuration
 # # # # # # # # # # # # # # #
 log "installing custom configuration"
-# install.sh puts Homebrew on PATH through ~/.zshrc, which this shell has not
-# read when it runs in the terminal install.sh used; without brew, setup.zsh
-# skips the Brewfiles.
-if ! command -v brew >/dev/null && [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
-  eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-fi
 zsh "$YADR_DIR/setup.zsh" omarchy
 
 # setup.zsh copies the repo's kitty.conf over the Omarchy theme include its
