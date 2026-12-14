@@ -70,6 +70,7 @@ See dedicated skills for detailed architecture and workflows:
 4. **Platform Support**: Linux, FreeBSD, and macOS. macOS requires `zsh ~/.yadrlite/setup.zsh macos` after basic install.
 5. **Backup Strategy**: All original dotfiles are backed up to `~/.yadrlite/backup/` before installation
 6. **Vim-Tmux Navigation**: `vim-tmux-navigator` enables `Ctrl-h/j/k/l` across Vim and Tmux panes
+7. **Hardware gating**: `workstation/omarchy-latest` serves the ThinkPad T490 and the ASUS ROG Flow Z13 (GZ302). T490-only setup is gated on DMI `product_version`; GZ302 fixes go in a block gated with `omarchy-hw-asus-rog && omarchy-hw-match "GZ302"` and only where `workstation/scripts/hw-probe` shows the problem
 
 ## Key Dependencies
 
