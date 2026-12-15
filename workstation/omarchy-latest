@@ -768,6 +768,24 @@ EOF
   systemctl --user restart pipewire pipewire-pulse wireplumber
 fi
 
+# GZ302 built-in speakers: hold the ALC294 hardware Master at 0 dB. The
+# WirePlumber soft-mixer drop-ins make PipeWire do volume in software and never
+# touch the hardware mixer, so Master stays wherever ALSA left it. ALSA's
+# default left it at 60/87 (-20.25 dB), and the speakers sounded dead at
+# normal volume (2026-12-14). Store the state so alsa-restore keeps it at boot.
+if omarchy-hw-asus-rog && omarchy-hw-match "GZ302"; then
+  _codec=$(grep -l 'ALC294' /proc/asound/card*/codec#* 2>/dev/null | head -1)
+  if [ -n "$_codec" ]; then
+    _card=$(basename "$(dirname "$_codec")")
+    log "GZ302: setting ALC294 hardware Master to 0 dB on ${_card}"
+    amixer -c "${_card#card}" -q sset Master 100% unmute
+    sudo alsactl store
+  else
+    log "GZ302: ALC294 codec not found; speaker hardware level left unchanged"
+  fi
+  unset _codec _card
+fi
+
 # Accurate/flat path for the ThinkPad Thunderbolt 3 Dock line-out. The dock feeds
 # EXTERNAL powered speakers whose response we have not measured, so there is no
 # correct per-device correction to apply -- the faithful thing is a bit-transparent

@@ -142,6 +142,15 @@ if have pactl; then
   # 68% clips and 20-30% is the working range (CachyOS #880).
   run "source volumes" bash -c "pactl list sources | grep -E '^Source|Name:|Description:|Base Volume|^[[:space:]]+Volume:|Mute:'"
 fi
+# The soft-mixer drop-ins leave the hardware mixer untouched, so a low ALC294
+# Master (ALSA's default is -20 dB) makes the speakers sound dead.
+if have amixer; then
+  for _c in $(grep -l 'ALC294' /proc/asound/card*/codec#* 2>/dev/null); do
+    _n=$(basename "$(dirname "$_c")"); _n=${_n#card}
+    run "ALC294 card $_n Master/Speaker" bash -c "amixer -c $_n sget Master | tail -1; amixer -c $_n sget Speaker | tail -2"
+  done
+  unset _c _n
+fi
 
 section "Kernel log (cs35l41, mt7925, hid-multitouch, amdgpu, patch firmware)"
 {
