@@ -44,7 +44,15 @@ mkdir -p ~/.config
 mkdir -p "$YADR_DIR/backup/config" 2>/dev/null
 
 for cfile in "${YADR_CONFIG[@]}"; do
-  mv ~/.config/"$cfile" "$YADR_DIR/backup/config/$cfile" 2>/dev/null
+  # A second run finds the first run's backup already there; mv would then
+  # nest or fail, leave ~/.config/$cfile in place, and cp -r would copy the
+  # repo config one level down (~/.config/kitty/kitty/), where nothing reads it.
+  _backup="$YADR_DIR/backup/config/$cfile"
+  [ -e "$_backup" ] && _backup="$_backup.$(date +%Y%m%d%H%M%S)"
+  if [ -e ~/.config/"$cfile" ] && ! mv ~/.config/"$cfile" "$_backup"; then
+    echo "# # Could not back up ~/.config/$cfile; leaving it unchanged" >&2
+    continue
+  fi
   cp -r "$YADR_DIR/workstation/$cfile" ~/.config/"$cfile"
 done
 find ~/.config -type d -exec chmod 0755 {} \;

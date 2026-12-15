@@ -196,6 +196,16 @@ if ! grep -qF 'omarchy/current/theme/kitty.conf' ~/.config/kitty/kitty.conf 2>/d
   sed -i 's@^include ./dark-theme.auto.conf$@include ~/.local/state/omarchy/current/theme/kitty.conf@' ~/.config/kitty/kitty.conf
 fi
 
+# Ligatures need the repo's kitty.conf (CaskaydiaCove, disable_ligatures never)
+# to be the live config, and monospace to resolve to CaskaydiaCove rather than
+# Omarchy's JetBrainsMono default. Say so in the log if either did not land.
+if ! grep -qE '^font_family[[:space:]]+CaskaydiaCove' ~/.config/kitty/kitty.conf 2>/dev/null; then
+  log "WARNING: ~/.config/kitty/kitty.conf is not the repo config; kitty ligatures will be off"
+fi
+if ! fc-match monospace | grep -q 'CaskaydiaCove'; then
+  log "WARNING: monospace resolves to $(fc-match monospace), not CaskaydiaCove"
+fi
+
 # Enable SSH agent for passphrase caching
 log "configuring ssh-agent"
 systemctl --user enable --now ssh-agent.socket
