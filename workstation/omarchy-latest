@@ -115,6 +115,19 @@ install package omarchy/lmstudio
 install package extra/virtualbox-host-dkms
 install package extra/telegram-desktop
 install package extra/podman extra/buildah
+# Docker for local container stacks (krull-ai etc.). Omarchy ships docker and
+# enables docker.socket, but deliberately leaves the user out of the docker
+# group, which is root-equivalent; without it `docker info` gets permission
+# denied and tools report "Docker daemon is not running". Opt in through
+# Omarchy's own command, which warns and asks first. Its reboot is deferred to
+# the one requested at the end of this script.
+install package extra/docker extra/docker-compose extra/docker-buildx
+sudo systemctl enable --now docker.socket
+if command -v omarchy-setup-security-sudoless-docker >/dev/null; then
+  OMARCHY_DEFER_REBOOT=1 omarchy-setup-security-sudoless-docker
+elif ! id -nG "$USER" | grep -qw docker; then
+  sudo usermod -aG docker "$USER"
+fi
 install package extra/krita-plugin-gmic
 install package extra/rsync
 install package extra/lsof extra/strace
