@@ -477,6 +477,31 @@ fall_back() {
   echo "bt-a2dp-guard: $1 failed while recording -> $other"
 }
 
+# The Omarchy Audio panel's input meter records with stream.monitor set, which
+# WirePlumber's autoswitch ignores, so on A2DP the meter read the silent
+# placeholder source and the AirPods mic looked dead (2026-12-16). While that
+# meter is on a headset's source, switch the headset to mSBC so the meter shows
+# the real mic; check() returns it to A2DP once the panel closes.
+meter_wake() {
+  pactl list cards 2>/dev/null | awk '
+    /^Card #/ { card = "" }
+    /Name: bluez_card\./ { card = $2 }
+    card && /Active Profile: a2dp/ { print card }' |
+    while read -r card; do
+      mac=${card#bluez_card.}
+      src=$(bt_source "$mac" "$(printf '%s' "$mac" | tr _ :)")
+      [ -n "$src" ] || continue
+      idx=$(pactl list sources short | awk -v s="$src" '$2 == s { print $1 }')
+      pactl list source-outputs 2>/dev/null | awk -v i="$idx" '
+        /^Source Output #/ { on = 0 }
+        /^\tSource: / { on = ($2 == i) }
+        on && /application.name = "Quickshell Peak Detect"/ { f = 1 }
+        END { exit !f }' || continue
+      pactl set-card-profile "$card" headset-head-unit &&
+        echo "bt-a2dp-guard: $card audio panel meter -> headset-head-unit"
+    done
+}
+
 check() {
   pactl list cards 2>/dev/null | awk '
     /^Card #/ { card = ""; a2dp = 0; msbc = 0 }
@@ -532,10 +557,19 @@ check() {
 }
 
 check
+# The meter gets its own listener: the loop below waits 3 s per event, and the
+# panel must not queue behind that. The meter's stream reaches its source a
+# moment after 'new', in a 'change', so both wake it.
+pactl subscribe | while read -r event; do
+  case "$event" in
+  *"'new' on source-output "* | *"'change' on source-output "*) meter_wake ;;
+  esac
+done &
 pactl subscribe | while read -r event; do
   case "$event" in
   *"'new' on card "*) : >"$flag" ;;
   *" on card "* | *"'new' on source "*) ;;
+  *"'remove' on source-output "*) ;;
   *) continue ;;
   esac
   # Give a recording that just asked for the headset time to start.
