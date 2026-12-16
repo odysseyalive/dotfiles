@@ -104,6 +104,7 @@ install package extra/kitty
 install package extra/tmux
 install package extra/virtualbox
 install package extra/audacity
+install package extra/playerctl  # media control for voice commands (SUPER+ALT+C)
 install package extra/obs-studio
 install package omarchy/lmstudio
 install package extra/virtualbox-host-dkms
@@ -1204,12 +1205,20 @@ if [ -z "$text" ]; then
   notify-send -t 5000 "Voice command" "Didn't catch that. Hold SUPER+ALT+C and try again."
   exit 0
 fi
-# Resolve claude here: the terminal starts through uwsm, whose PATH can lack it.
 claude=$(command -v claude) || { notify-send "Voice command" "claude is not installed"; exit 1; }
-# Its own folder: Claude asks to trust the home folder on every start, but a
-# folder it was told to trust once stays trusted.
+# No window and no questions: Claude runs headless in auto mode (routine actions
+# go ahead, a safety check blocks destructive ones) and the outcome comes back
+# as a notification. It starts in its own folder, whose CLAUDE.md tells it what
+# it is for; a full log of each command is kept for when one goes wrong.
 cd "$HOME/.local/share/voxcmd" 2>/dev/null || cd "$HOME" || exit 1
-exec setsid -f uwsm-app -- xdg-terminal-exec --app-id=TUI.float --title="Voice command" -e "$claude" "$text"
+log="$HOME/.cache/voxcmd.log"
+notify-send -t 5000 -a "Voice command" "Working on it" "$text"
+(
+  reply=$("$claude" -p --permission-mode auto --model sonnet "$text" 2>&1)
+  printf '%s  %s\n%s\n\n' "$(date '+%F %T')" "$text" "$reply" >>"$log"
+  [ "$(wc -l <"$log")" -gt 1000 ] && tail -n 500 "$log" >"$log.tmp" && mv "$log.tmp" "$log"
+  notify-send -t 5000 -a "Voice command" "Done" "$(printf '%s' "$reply" | tail -n 3)"
+) >/dev/null 2>&1 &
 PTT
 chmod +x ~/.local/bin/voxtype-ptt-start ~/.local/bin/voxtype-ptt-stop ~/.local/bin/voxtype-media-resume \
   ~/.local/bin/voxcmd-start ~/.local/bin/voxcmd-stop
@@ -1221,12 +1230,15 @@ You were started by the user's voice-command key (SUPER+ALT+C) on their Omarchy
 (Arch Linux, Hyprland) desktop. Your first message is what they said aloud,
 transcribed by voxtype, so expect speech-to-text slips and read for intent.
 
-- Carry out the request on this desktop: open or focus apps, change settings,
-  control media, move windows, look things up, run commands.
+- Nobody is watching a terminal and nobody can answer a question. Just do it:
+  open or focus apps, change settings, control media, move windows, run commands.
+- Your final reply is shown as a 5-second notification: one short sentence
+  saying what you did, or why you could not.
+- If the request is unclear, destructive or irreversible, do not guess: do
+  nothing and say what you would need.
 - Prefer Omarchy's own commands (`omarchy ...`, `hyprctl`) where they fit.
-- Keep replies short. They are glancing at a small floating window.
-- Ask before anything destructive, irreversible, or outward-facing.
-- When the request is done, say so in one line.
+- Media: `playerctl` (play-pause, next, previous, volume). If it is missing, use
+  busctl on the org.mpris.MediaPlayer2.* services.
 MD
 # voxtype-bt-ready-tick plays ready-tick.wav once a Bluetooth headset mic is live.
 mkdir -p ~/.local/share/voxtype
