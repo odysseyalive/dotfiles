@@ -1207,17 +1207,27 @@ if [ -z "$text" ]; then
 fi
 claude=$(command -v claude) || { notify-send "Voice command" "claude is not installed"; exit 1; }
 # No window and no questions: Claude runs headless in auto mode (routine actions
-# go ahead, a safety check blocks destructive ones) and the outcome comes back
+# go ahead, a safety check blocks destructive ones) and its answer comes back
 # as a notification. It starts in its own folder, whose CLAUDE.md tells it what
-# it is for; a full log of each command is kept for when one goes wrong.
+# it is for. A command within 10 minutes of the last one continues that
+# conversation, so "no, I meant..." works (each one started from scratch, and
+# corrections were lost, 2026-12-16).
 cd "$HOME/.local/share/voxcmd" 2>/dev/null || cd "$HOME" || exit 1
 log="$HOME/.cache/voxcmd.log"
+stamp="$runtime/voxcmd.last"
+set -- -p --permission-mode auto
+[ -n "$(find "$stamp" -mmin -10 2>/dev/null)" ] && set -- "$@" --continue
 notify-send -t 5000 -a "Voice command" "Working on it" "$text"
 (
-  reply=$("$claude" -p --permission-mode auto --model sonnet "$text" 2>&1)
+  reply=$("$claude" "$@" "$text" 2>&1)
+  touch "$stamp"
   printf '%s  %s\n%s\n\n' "$(date '+%F %T')" "$text" "$reply" >>"$log"
   [ "$(wc -l <"$log")" -gt 1000 ] && tail -n 500 "$log" >"$log.tmp" && mv "$log.tmp" "$log"
-  notify-send -t 5000 -a "Voice command" "Done" "$(printf '%s' "$reply" | tail -n 3)"
+  # The answer, not its tail: drop work-list footers and markdown marks, and keep
+  # the first ~300 characters (the last 3 lines were often only the footer).
+  body=$(printf '%s\n' "$reply" | awk '/^\**[[:space:]]*(WORK LIST|Work list)/ { exit } { print }' |
+    sed -e 's/[*`#]//g' -e '/^[[:space:]]*$/d' | tr '\n' ' ' | cut -c1-300)
+  notify-send -t 5000 -a "Voice command" "Done" "${body:-No answer; see ~/.cache/voxcmd.log}"
 ) >/dev/null 2>&1 &
 PTT
 chmod +x ~/.local/bin/voxtype-ptt-start ~/.local/bin/voxtype-ptt-stop ~/.local/bin/voxtype-media-resume \
@@ -1226,19 +1236,24 @@ mkdir -p ~/.local/share/voxcmd
 cat >~/.local/share/voxcmd/CLAUDE.md <<'MD'
 # Voice commands
 
-You were started by the user's voice-command key (SUPER+ALT+C) on their Omarchy
-(Arch Linux, Hyprland) desktop. Your first message is what they said aloud,
-transcribed by voxtype, so expect speech-to-text slips and read for intent.
+You are the voice assistant on the user's Omarchy desktop (Arch Linux,
+Hyprland). Each message is what they said aloud after pressing SUPER+ALT+C,
+transcribed by voxtype, so read for intent through speech-to-text slips. A
+message right after another continues the same conversation: "no, I meant..."
+corrects your last action.
 
-- Nobody is watching a terminal and nobody can answer a question. Just do it:
-  open or focus apps, change settings, control media, move windows, run commands.
-- Your final reply is shown as a 5-second notification: one short sentence
-  saying what you did, or why you could not.
-- If the request is unclear, destructive or irreversible, do not guess: do
-  nothing and say what you would need.
-- Prefer Omarchy's own commands (`omarchy ...`, `hyprctl`) where they fit.
-- Media: `playerctl` (play-pause, next, previous, volume). If it is missing, use
-  busctl on the org.mpris.MediaPlayer2.* services.
+- Do the job they asked for, all of it. Nobody can answer a question and no
+  terminal is open, so take the obvious reading and finish it rather than
+  setting something up on the side.
+- Check that it worked (the player's state, the window, the setting) before
+  you answer. If it did not, try another way.
+- Your answer is shown as a 5-second notification. Start it with one or two
+  plain sentences saying what you did; no markdown, lists or headings.
+- If a request is unclear, destructive or irreversible, do not guess: do
+  nothing and say what you would need, in one sentence.
+- Media: playerctl pause and playerctl play, never play-pause, so a pause
+  never turns into a restart. Also next, previous, volume.
+- Prefer Omarchy's own commands (omarchy ..., hyprctl) where they fit.
 MD
 # voxtype-bt-ready-tick plays ready-tick.wav once a Bluetooth headset mic is live.
 mkdir -p ~/.local/share/voxtype
