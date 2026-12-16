@@ -1347,6 +1347,13 @@ cat >~/.config/uwsm/env.d/30-yadrlite-screenshots <<'ENV'
 export OMASNAP_SCREENSHOT_DIR="$HOME/Pictures"
 ENV
 hyprctl eval "hl.env(\"OMASNAP_SCREENSHOT_DIR\", \"$HOME/Pictures\")" >/dev/null 2>&1 || true
+# The bar, menus and uwsm-launched apps take the systemd user environment, not
+# Hyprland's, so a screenshot from the bar still used the old folder. Set it
+# there too and restart the bar (the systemd step needs a running session).
+if systemctl --user set-environment OMASNAP_SCREENSHOT_DIR="$HOME/Pictures" 2>/dev/null; then
+  dbus-update-activation-environment --systemd OMASNAP_SCREENSHOT_DIR="$HOME/Pictures" >/dev/null 2>&1 || true
+  pgrep -x quickshell >/dev/null && omarchy-restart-shell >/dev/null 2>&1 || true
+fi
 if [ -d ~/Pictures/Screenshots ]; then
   find ~/Pictures/Screenshots -maxdepth 1 -type f -exec mv -n {} ~/Pictures/ \;
   rmdir ~/Pictures/Screenshots 2>/dev/null &&
