@@ -77,22 +77,12 @@ else
   exit 1
 fi
 
-# Hold back AUR python312 until Omarchy's mirror carries core/openssl-3.
-# python312 3.12.16-2 depends on openssl-3, the OpenSSL 3.5 compat package Arch
-# added with openssl 4.1 (2026-11-10). Omarchy's stable mirror snapshot predates
-# it, so yay cannot resolve the dependency and aborts every AUR upgrade the user
-# runs by hand. The
-# venvs built on /usr/bin/python3.12 keep working on the installed 3.12.x.
-# The hold lifts itself once the mirror provides openssl-3.
-log "checking python312 hold"
-if pacman -Si openssl-3 >/dev/null 2>&1; then
-  if grep -qx 'IgnorePkg = python312' /etc/pacman.conf; then
-    sudo sed -i '/^IgnorePkg = python312$/d' /etc/pacman.conf
-    log "openssl-3 available, python312 hold removed"
-  fi
-elif ! grep -qx 'IgnorePkg = python312' /etc/pacman.conf; then
-  sudo sed -i '/^\[options\]$/a IgnorePkg = python312' /etc/pacman.conf
-  log "python312 held back until openssl-3 reaches the Omarchy mirror"
+# Python 3.12 comes from uv (`uv python install 3.12`), not the AUR python312
+# package, whose openssl-3 dependency broke yay upgrades on Omarchy's mirror.
+# Earlier runs held python312 back in pacman.conf; drop that hold.
+if grep -qx 'IgnorePkg = python312' /etc/pacman.conf; then
+  sudo sed -i '/^IgnorePkg = python312$/d' /etc/pacman.conf
+  log "removed python312 hold: Python 3.12 comes from uv now"
 fi
 
 # Packages come only from Omarchy's repo and the official Arch repos. AUR
@@ -1308,6 +1298,59 @@ o.rebind("SUPER + ALT + L", "Cycle workspace layout back", "$HOME/.local/bin/yad
 o.rebind("XF86Display", "Cycle workspace layout", "$HOME/.local/bin/yadrlite-layout-cycle")
 LUA
   log "workspace layout keys rebound to skip floating"
+fi
+
+# Every notification toast closes after 5 seconds. Omarchy's notification
+# service hardcodes the timing: 5s low, 8s normal, up to 30s when the sender asks,
+# and never for critical or --sticky ones, which wait for a click (voxtype's
+# "Recording Limit Reached" is one). Omarchy supports cloning a built-in shell
+# plugin into ~/.config/omarchy/plugins, so the service is cloned and its timing
+# patched there. Each run re-copies the built-in code over the clone before
+# patching, so Omarchy's own notification fixes still arrive. Dismissed toasts
+# stay in the notification history either way.
+log "setting every notification toast to close after 5 seconds"
+_notif_src=/usr/share/omarchy/shell/plugins/notifications
+_notif_id="${USER:-$(id -un)}.notifications"
+_notif_dir=~/.config/omarchy/plugins/$_notif_id
+if [ -f "$_notif_src/Service.qml" ] && command -v omarchy-plugin-clone >/dev/null 2>&1; then
+  if [ ! -d "$_notif_dir" ]; then
+    omarchy-plugin-clone omarchy.notifications >/dev/null 2>&1 ||
+      log "WARNING: could not clone omarchy.notifications (is the shell running?)"
+  fi
+  if [ -d "$_notif_dir" ]; then
+    find "$_notif_src" -maxdepth 1 -type f ! -name manifest.json -exec cp -fL {} "$_notif_dir/" \;
+    # durationFor: one 5s lifetime for every urgency and sticky toast.
+    sed -i 's|^    row.duration = row.sticky ? 0 : durationFor(notification.urgency, row.expireTimeout)$|    row.duration = 5000|' "$_notif_dir/Service.qml"
+    # Toasts restored after a shell restart: critical and sticky ones no longer wait.
+    sed -i 's|^  row.duration = row.urgency === 2 \|\| row.sticky ? 0 : RESTORE_GRACE$|  row.duration = 5000|' "$_notif_dir/Store.js"
+    if grep -q '^    row.duration = 5000$' "$_notif_dir/Service.qml" &&
+      grep -q '^  row.duration = 5000$' "$_notif_dir/Store.js"; then
+      omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true
+      omarchy-plugin-enable "$_notif_id" >/dev/null 2>&1 || true
+    else
+      # Omarchy changed the code these patches target: fall back to the built-in.
+      omarchy-plugin-enable omarchy.notifications >/dev/null 2>&1 || true
+      log "WARNING: notification timing patch no longer matches Omarchy's code; using the built-in service"
+    fi
+  fi
+fi
+
+# Screenshots save straight into ~/Pictures, not ~/Pictures/Screenshots.
+# Omasnap reads OMASNAP_SCREENSHOT_DIR; Omarchy's place for desktop-wide
+# variables is ~/.config/uwsm/env.d (read at login, so keep the syntax plain).
+# The running Hyprland gets it too, so the screenshot key uses it before the next
+# login. Shots already in the old folder move up unless a name is already taken.
+log "saving screenshots to ~/Pictures"
+mkdir -p ~/.config/uwsm/env.d ~/Pictures
+cat >~/.config/uwsm/env.d/30-yadrlite-screenshots <<'ENV'
+# yadrlite: screenshots go straight into ~/Pictures (see omarchy-latest).
+export OMASNAP_SCREENSHOT_DIR="$HOME/Pictures"
+ENV
+hyprctl eval "hl.env(\"OMASNAP_SCREENSHOT_DIR\", \"$HOME/Pictures\")" >/dev/null 2>&1 || true
+if [ -d ~/Pictures/Screenshots ]; then
+  find ~/Pictures/Screenshots -maxdepth 1 -type f -exec mv -n {} ~/Pictures/ \;
+  rmdir ~/Pictures/Screenshots 2>/dev/null &&
+    log "moved old screenshots into ~/Pictures"
 fi
 
 # Stop kitty stealing focus when a job finishes in another window. kitty's
