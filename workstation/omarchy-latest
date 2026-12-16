@@ -163,6 +163,16 @@ install package multilib/lib32-pipewire-jack
 install package extra/gst-plugins-good extra/gst-plugins-bad extra/gst-plugins-ugly extra/gst-libav
 install package extra/wine-staging extra/winetricks
 install package extra/git-lfs
+install package extra/pnpm extra/yarn extra/gulp
+install package extra/composer  # pulls in php
+# Compilers and build tools. gcc and make come with base-devel.
+# rustup (not extra/rust, which it conflicts with) manages the Rust toolchain;
+# it installs no compiler until a default is set, so set stable once.
+install package extra/rustup
+rustup toolchain list 2>/dev/null | grep -q . || rustup default stable
+install package extra/clang extra/lldb extra/llvm
+install package extra/cmake extra/ninja extra/meson
+install package extra/go
 install package extra/fs-uae
 install package extra/tesseract extra/tesseract-data-eng
 install package extra/ttf-cascadia-code-nerd
@@ -1123,6 +1133,23 @@ fi
 systemctl --user daemon-reload 2>/dev/null || true
 systemctl --user try-restart voxtype.service 2>/dev/null || true
 
+# Omarchy 4.6 ships Superwhisper as the default dictation backend. Keep Voxtype:
+# its meeting mode (`voxtype meeting`) has no Superwhisper equivalent, and the
+# SUPER+ALT+V bindings call voxtype directly. Writing the default before
+# Omarchy's first-run also stops it setting Superwhisper up. omarchy-dictation-use
+# stops a recording on the previous backend; the Superwhisper service is then
+# disabled but its package and settings stay, so `omarchy default dictation
+# superwhisper` still switches back.
+if command -v omarchy-dictation-use >/dev/null 2>&1 &&
+  [ "$(omarchy-default-dictation 2>/dev/null)" != "voxtype" ]; then
+  omarchy-dictation-use voxtype && log "set Omarchy dictation default to voxtype"
+fi
+systemctl --user enable --now voxtype.service 2>/dev/null || true
+systemctl --user disable --now superwhisper.service 2>/dev/null || true
+# Its bar panel stays on the bar otherwise, showing a stopped service. Same call
+# omarchy-remove-dictation-superwhisper makes; needs the running shell.
+omarchy-shell -q shell setPluginEnabled superwhisper.panel false >/dev/null 2>&1 || true
+
 # Drop the superseded v1 block on machines that ran an earlier install. It bound
 # SUPER+ALT+V release plus an ALT+V fallback; shadowing meant the fallback could
 # never fire, so dictation stayed engaged until the 60s timeout.
@@ -1235,6 +1262,52 @@ bindeld = ALT, XF86AudioLowerVolume, Volume down precise, exec, ~/.local/bin/oma
 EOF
     log "hyprland volume bindings configured for global volume control with 200% max"
   fi
+fi
+
+# Keep workspaces tiled. Omarchy 4.6 cycles a workspace dwindle -> floating ->
+# scrolling with SUPER+L, the Display key, or a click on the current workspace
+# in the bar, and saves the mode in ~/.local/state/omarchy/workspace-layouts.
+# On a floating workspace every new window floats, and a popup that opens from a
+# tab group joins the group (group:auto_group), and floating one group member
+# floats the whole group, so one browser popup pulls the tiled windows out of
+# tiling. Workspace 2 landed in floating that way (Dec 2026).
+#
+# The keys are rebound to a cycle that skips floating; it still hands the chosen
+# mode to omarchy-hyprland-workspace-layout-toggle, which saves it and notifies.
+# The bar click runs Omarchy's own toggle (the shell puts /usr/share/omarchy/bin
+# first on PATH), so a workspace it floats is put back to tiling on the next run
+# of this script. A deliberate default chosen in the dock is left alone.
+log "keeping workspaces out of floating mode"
+cat >~/.local/bin/yadrlite-layout-cycle <<'CYCLE'
+#!/bin/bash
+# Cycle the active workspace between tiling (dwindle) and scrolling, never
+# floating. `back` is accepted for SUPER+ALT+L; with two modes it is the same.
+case $(omarchy-hyprland-workspace-layout-current) in
+  dwindle) next=scrolling ;;
+  *) next=dwindle ;;
+esac
+exec omarchy-hyprland-workspace-layout-toggle "$next"
+CYCLE
+chmod +x ~/.local/bin/yadrlite-layout-cycle
+_layouts=~/.local/state/omarchy/workspace-layouts
+for _f in "$_layouts"/[0-9]*.lua; do
+  [ -f "$_f" ] && grep -q 'mode = "floating"' "$_f" || continue
+  _ws=$(basename "$_f" .lua)
+  rm -f "$_f"
+  hyprctl eval "o.workspace_mode({ workspace = \"$_ws\", mode = \"dwindle\" })" >/dev/null 2>&1 || true
+  log "workspace $_ws: floating layout reset to tiling"
+done
+if [ -f ~/.config/hypr/bindings.lua ] &&
+  ! grep -qF "yadrlite: no floating layout cycle" ~/.config/hypr/bindings.lua; then
+  cat >>~/.config/hypr/bindings.lua <<'LUA'
+
+-- yadrlite: no floating layout cycle — tiling <-> scrolling only, so a stray
+-- SUPER+L can't float a workspace (see omarchy-latest).
+o.rebind("SUPER + L", "Cycle workspace layout", "$HOME/.local/bin/yadrlite-layout-cycle")
+o.rebind("SUPER + ALT + L", "Cycle workspace layout back", "$HOME/.local/bin/yadrlite-layout-cycle back")
+o.rebind("XF86Display", "Cycle workspace layout", "$HOME/.local/bin/yadrlite-layout-cycle")
+LUA
+  log "workspace layout keys rebound to skip floating"
 fi
 
 # Stop kitty stealing focus when a job finishes in another window. kitty's
