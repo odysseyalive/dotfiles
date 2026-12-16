@@ -1080,10 +1080,13 @@ fi
 grep -q "^gpu_device = $gpu_device\$" "$HOME/.config/voxtype/config.toml" ||
   voxtype config set whisper.gpu_device "$gpu_device" >/dev/null 2>&1
 
+# A voice command (voxcmd-start) wants the words in a file, not typed.
+set --
+[ -n "$VOXCMD_FILE" ] && set -- --file="$VOXCMD_FILE"
 if [ -n "$use_egpu" ]; then
-  exec voxtype record start --model large-v3-turbo
+  exec voxtype record start --model large-v3-turbo "$@"
 fi
-exec voxtype record start
+exec voxtype record start "$@"
 PTT
 cat >~/.local/bin/voxtype-ptt-stop <<'PTT'
 #!/bin/sh
@@ -1168,7 +1171,63 @@ restore)
   ;;
 esac
 PTT
-chmod +x ~/.local/bin/voxtype-ptt-start ~/.local/bin/voxtype-ptt-stop ~/.local/bin/voxtype-media-resume
+# Voice commands: hold SUPER+ALT+C, say what you want done, release. The words
+# go to a file instead of being typed, and Claude Code opens in a floating
+# terminal with them as its first request (it asks before anything risky).
+cat >~/.local/bin/voxcmd-start <<'PTT'
+#!/bin/sh
+# Start a voice command: the push-to-talk start, writing the words to a file.
+runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+rm -f "$runtime/voxcmd.txt"
+: >"$runtime/voxcmd.pending"
+VOXCMD_FILE="$runtime/voxcmd.txt" exec "$HOME/.local/bin/voxtype-ptt-start" "${1:-C}"
+PTT
+cat >~/.local/bin/voxcmd-stop <<'PTT'
+#!/bin/sh
+# End a voice command and hand the words to Claude Code. Bound to the release of
+# C, SUPER and ALT; a no-op unless a voice command is pending. Releasing SUPER
+# or ALT first already stopped the recording through voxtype-ptt-stop.
+runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+[ -e "$runtime/voxcmd.pending" ] || exit 0
+"$HOME/.local/bin/voxtype-ptt-stop" "${1:-C}"
+# Only one release hands the command over.
+mv "$runtime/voxcmd.pending" "$runtime/voxcmd.pending.$$" 2>/dev/null || exit 0
+rm -f "$runtime/voxcmd.pending.$$"
+# Transcription takes a moment after the recording stops.
+for _ in $(seq 1 40); do
+  [ -s "$runtime/voxcmd.txt" ] && break
+  sleep 0.5
+done
+text=$(cat "$runtime/voxcmd.txt" 2>/dev/null)
+rm -f "$runtime/voxcmd.txt"
+if [ -z "$text" ]; then
+  notify-send -t 5000 "Voice command" "Didn't catch that. Hold SUPER+ALT+C and try again."
+  exit 0
+fi
+# Resolve claude here: the terminal starts through uwsm, whose PATH can lack it.
+claude=$(command -v claude) || { notify-send "Voice command" "claude is not installed"; exit 1; }
+# Its own folder: Claude asks to trust the home folder on every start, but a
+# folder it was told to trust once stays trusted.
+cd "$HOME/.local/share/voxcmd" 2>/dev/null || cd "$HOME" || exit 1
+exec setsid -f uwsm-app -- xdg-terminal-exec --app-id=TUI.float --title="Voice command" -e "$claude" "$text"
+PTT
+chmod +x ~/.local/bin/voxtype-ptt-start ~/.local/bin/voxtype-ptt-stop ~/.local/bin/voxtype-media-resume \
+  ~/.local/bin/voxcmd-start ~/.local/bin/voxcmd-stop
+mkdir -p ~/.local/share/voxcmd
+cat >~/.local/share/voxcmd/CLAUDE.md <<'MD'
+# Voice commands
+
+You were started by the user's voice-command key (SUPER+ALT+C) on their Omarchy
+(Arch Linux, Hyprland) desktop. Your first message is what they said aloud,
+transcribed by voxtype, so expect speech-to-text slips and read for intent.
+
+- Carry out the request on this desktop: open or focus apps, change settings,
+  control media, move windows, look things up, run commands.
+- Prefer Omarchy's own commands (`omarchy ...`, `hyprctl`) where they fit.
+- Keep replies short. They are glancing at a small floating window.
+- Ask before anything destructive, irreversible, or outward-facing.
+- When the request is done, say so in one line.
+MD
 # voxtype-bt-ready-tick plays ready-tick.wav once a Bluetooth headset mic is live.
 mkdir -p ~/.local/share/voxtype
 for _vtdir in "$SCRIPT_DIR" ~/.yadrlite; do
@@ -1284,6 +1343,27 @@ if o.cmd_present("voxtype") then
 end
 LUA
     log "voxtype push-to-talk bindings added to bindings.lua"
+  fi
+  if ! grep -qF "yadrlite: voice command" ~/.config/hypr/bindings.lua; then
+    cat >>~/.config/hypr/bindings.lua <<'LUA'
+
+-- yadrlite: voice command — hold SUPER+ALT+C, say what you want done, release.
+-- Claude Code opens in a floating terminal with your words as its request.
+-- Same release handling as push-to-talk above; voxcmd-stop is a no-op unless a
+-- voice command is pending.
+if o.cmd_present("voxtype") and o.cmd_present("claude") then
+  o.bind("SUPER + ALT + C", "Voice command (push-to-talk)", "$HOME/.local/bin/voxcmd-start C")
+  for _, key in ipairs({ "C", "Super_L", "Super_R", "Alt_L", "Alt_R" }) do
+    o.bind(key, nil, "$HOME/.local/bin/voxcmd-stop " .. key, {
+      release = true,
+      ignore_mods = true,
+      transparent = true,
+      non_consuming = true,
+    })
+  end
+end
+LUA
+    log "voice command bindings added to bindings.lua"
   fi
   if ! grep -qF "yadrlite: no Right Alt dictation" ~/.config/hypr/bindings.lua; then
     cat >>~/.config/hypr/bindings.lua <<'LUA'
