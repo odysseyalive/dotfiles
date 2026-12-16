@@ -1036,6 +1036,10 @@ cat >~/.local/bin/voxtype-ptt-start <<'PTT'
 # Start voxtype push-to-talk dictation, logging the trigger.
 printf '%s  start on %-8s press\n' "$(date +%H:%M:%S.%3N)" "${1:-?}" >>"$HOME/.cache/voxtype-ptt.log"
 
+# Note which media players are playing before voxtype pauses them, so
+# voxtype-media-resume can restart any that the headset switch leaves paused.
+"$HOME/.local/bin/voxtype-media-resume" save
+
 # If the mic is a Bluetooth headset, switch it to headset (mic) mode now
 # instead of waiting for WirePlumber's autoswitch, which only fires 500 ms
 # after capture starts and clips the first words. WirePlumber still restores
@@ -1099,10 +1103,16 @@ log="$HOME/.cache/voxtype-ptt.log"
 
 s=""
 read -r s < "$runtime/voxtype/state" 2>/dev/null
-[ "$s" = "recording" ] || exit 0
+if [ "$s" != "recording" ]; then
+  # A take the 60 s limit ended still has media to bring back.
+  [ -s "$runtime/voxtype-ptt.playing" ] &&
+    setsid -f "$HOME/.local/bin/voxtype-media-resume" restore >/dev/null 2>&1
+  exit 0
+fi
 
 voxtype record stop
 rc=$?
+setsid -f "$HOME/.local/bin/voxtype-media-resume" restore >/dev/null 2>&1
 printf '%s  stop on %-8s release (exit %d)\n' "$(date +%H:%M:%S.%3N)" "${1:-?}" "$rc" >>"$log"
 
 # keep the log from growing without bound
@@ -1110,7 +1120,55 @@ if [ "$(wc -l < "$log")" -gt 400 ]; then
   tail -n 200 "$log" >"$log.tmp" && mv "$log.tmp" "$log"
 fi
 PTT
-chmod +x ~/.local/bin/voxtype-ptt-start ~/.local/bin/voxtype-ptt-stop
+# voxtype pauses MPRIS players while it records and resumes them after, but with
+# Bluetooth headphones WirePlumber then switches back from headset to A2DP,
+# which swaps the output node, and Chrome pauses on that as if the headphones
+# were unplugged: YouTube stopped for good after every dictation (2026-12-16).
+cat >~/.local/bin/voxtype-media-resume <<'PTT'
+#!/bin/sh
+# save:    note the MPRIS players that are playing (before voxtype pauses them).
+# restore: once no Bluetooth card is in headset mode, press play on each of
+#          them that is paused. Runs once per save; a second restore exits.
+runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+file="$runtime/voxtype-ptt.playing"
+
+players() {
+  busctl --user list --no-legend 2>/dev/null | awk '$1 ~ /^org\.mpris\.MediaPlayer2\./ { print $1 }'
+}
+status() {
+  busctl --user get-property "$1" /org/mpris/MediaPlayer2 \
+    org.mpris.MediaPlayer2.Player PlaybackStatus 2>/dev/null | awk '{ gsub(/"/, "", $2); print $2 }'
+}
+headset_active() {
+  pactl list cards 2>/dev/null | awk '
+    /Name: bluez_card\./ { bt = 1; next }
+    /^Card #/ { bt = 0 }
+    bt && /Active Profile: headset-head-unit/ { f = 1 }
+    END { exit !f }'
+}
+
+case "$1" in
+save)
+  for p in $(players); do
+    [ "$(status "$p")" = Playing ] && echo "$p"
+  done >"$file.new"
+  mv -f "$file.new" "$file"
+  ;;
+restore)
+  mv "$file" "$file.$$" 2>/dev/null || exit 0
+  [ -s "$file.$$" ] || { rm -f "$file.$$"; exit 0; }
+  # Wait for the switch back to A2DP (up to 15 s), then for Chrome to react.
+  for _ in $(seq 1 60); do headset_active || break; sleep 0.25; done
+  sleep 1
+  while read -r p; do
+    [ "$(status "$p")" = Paused ] &&
+      busctl --user call "$p" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player Play
+  done <"$file.$$"
+  rm -f "$file.$$"
+  ;;
+esac
+PTT
+chmod +x ~/.local/bin/voxtype-ptt-start ~/.local/bin/voxtype-ptt-stop ~/.local/bin/voxtype-media-resume
 # voxtype-bt-ready-tick plays ready-tick.wav once a Bluetooth headset mic is live.
 mkdir -p ~/.local/share/voxtype
 for _vtdir in "$SCRIPT_DIR" ~/.yadrlite; do
