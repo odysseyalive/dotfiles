@@ -104,6 +104,7 @@ install package extra/kitty
 install package extra/tmux
 install package extra/virtualbox
 install package extra/audacity
+install package extra/obs-studio
 install package omarchy/lmstudio
 install package extra/virtualbox-host-dkms
 install package extra/telegram-desktop
