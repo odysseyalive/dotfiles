@@ -8,7 +8,10 @@
 # Options
 # # # # # # # # # # # # # # #
 # USER="${1:francis}"
-LOGFILE='workstation-installation.log'
+# Absolute: the script cd's into ~/lab partway through, and a relative path
+# split the log between the starting folder and ~/lab.
+mkdir -p "$HOME/lab"
+LOGFILE="$HOME/lab/workstation-installation.log"
 
 # Functions
 # # # # # # # # # # # # # # #
