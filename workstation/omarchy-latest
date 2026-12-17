@@ -124,7 +124,7 @@ elif ! id -nG "$USER" | grep -qw docker; then
   sudo usermod -aG docker "$USER"
 fi
 install package extra/krita-plugin-gmic
-install package extra/rsync extra/rclone
+install package extra/rsync extra/rclone extra/wget
 install package extra/lsof extra/strace
 install package extra/gdb extra/ltrace
 install package extra/htop extra/tree
