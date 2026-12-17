@@ -91,6 +91,7 @@ fi
 # Packages come only from Omarchy's repo and the official Arch repos. AUR
 # packages are never installed or upgraded here: the user installs them by hand
 # (see the list printed at the end), so pacman, not yay, does all the work.
+# One exception: z13ctl-bin and z13gui-bin on the GZ302 (see below).
 # Omarchy's own updater (omarchy update) also upgrades AUR packages, so only
 # its system-package step and migrations run here.
 log "installing commandline tools"
@@ -130,6 +131,41 @@ install package extra/gdb extra/ltrace
 install package extra/htop extra/tree
 install package extra/bind extra/openbsd-netcat extra/traceroute
 install package extra/pdfarranger
+# z13gui, the overlay GUI for z13ctl (RGB, fan curves, TDP, tablet mode) on the
+# ROG Flow Z13. Both are AUR-only: the one exception to the pacman-only rule
+# above, made at the user's request, and limited to the GZ302.
+# z13ctl owns the hardware here, not ROG Control Center. Omarchy also installs
+# asusctl, whose asusd writes the same settings (profile, charge limit, fan
+# curves, RGB) and switches the profile on AC/battery, which undoes z13ctl's.
+# asusd stays, since Omarchy expects it, with that switching turned off.
+if omarchy-hw-asus-rog && omarchy-hw-match "GZ302"; then
+  if command -v yay >/dev/null; then
+    yay -S --needed --noconfirm z13ctl-bin z13gui-bin ||
+      log "There was a problem installing z13ctl-bin z13gui-bin from the AUR."
+  else
+    log "yay not found; install z13ctl-bin z13gui-bin from the AUR by hand"
+  fi
+  # z13ctl's udev rules give the users group the Armoury Crate button
+  # (/dev/input/eventN) and the keyboard/lightbar hidraw nodes. Without it the
+  # daemon logs "button watcher ... permission denied", and z13gui, a hidden
+  # drawer that only that button opens, never appears. The group reaches the
+  # daemon only after a fresh login: reboot, or log out and back in.
+  if ! getent group users | grep -qw "$USER"; then
+    sudo usermod -aG users "$USER"
+    log "GZ302: added $USER to users for z13ctl; reboot before using z13gui"
+  fi
+  # The packages enable the units but start nothing until the next login.
+  systemctl --user enable z13ctl.socket z13ctl.service z13gui.service 2>/dev/null || true
+  if [ -f /etc/asusd/asusd.ron ] &&
+    grep -qE 'change_platform_profile_on_(ac|battery): true' /etc/asusd/asusd.ron; then
+    # Stop asusd first so it does not write its config back over the edit.
+    sudo systemctl stop asusd
+    sudo sed -i -E 's/(change_platform_profile_on_(ac|battery)): true/\1: false/' \
+      /etc/asusd/asusd.ron
+    sudo systemctl start asusd
+    log "GZ302: asusd AC/battery profile switching off; z13ctl owns the profile"
+  fi
+fi
 # NVIDIA and CUDA only where an NVIDIA GPU can be present. The T490 drives a
 # Thunderbolt Quadro that disappears whenever the eGPU is powered off, so
 # omarchy-hw-nvidia alone would skip it there; the DMI gate keeps it on the
@@ -1310,14 +1346,23 @@ systemctl --user try-restart voxtype.service 2>/dev/null || true
 # SUPER+ALT+V bindings call voxtype directly. Writing the default before
 # Omarchy's first-run also stops it setting Superwhisper up. omarchy-dictation-use
 # stops a recording on the previous backend; the Superwhisper service is then
-# disabled but its package and settings stay, so `omarchy default dictation
-# superwhisper` still switches back.
+# turned off for good but its package and settings stay.
+# Disabling alone does not hold: Superwhisper's own "launchAtLogin" setting
+# (default true) re-enables the unit whenever its daemon starts, which put it
+# back in the tray on 2026-12-16. So turn that setting off and mask the unit.
+# To switch back: systemctl --user unmask superwhisper.service, then
+# `omarchy default dictation superwhisper`.
 if command -v omarchy-dictation-use >/dev/null 2>&1 &&
   [ "$(omarchy-default-dictation 2>/dev/null)" != "voxtype" ]; then
   omarchy-dictation-use voxtype && log "set Omarchy dictation default to voxtype"
 fi
 systemctl --user enable --now voxtype.service 2>/dev/null || true
+if [ -f ~/.config/superwhisper/preferences.json ]; then
+  sed -i 's/"launchAtLogin": true/"launchAtLogin": false/' \
+    ~/.config/superwhisper/preferences.json
+fi
 systemctl --user disable --now superwhisper.service 2>/dev/null || true
+systemctl --user mask superwhisper.service 2>/dev/null || true
 # Its bar panel stays on the bar otherwise, showing a stopped service. Same call
 # omarchy-remove-dictation-superwhisper makes; needs the running shell.
 omarchy-shell -q shell setPluginEnabled superwhisper.panel false >/dev/null 2>&1 || true
