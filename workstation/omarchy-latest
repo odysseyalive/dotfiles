@@ -373,13 +373,22 @@ delay="${1:-3}"
 reason="${2:-manual}"
 say() { logger -t yadrlite-monitor-wake "$* ($reason)"; }
 
+# At login the monitor is also reported as plugged in. The login pass, 15
+# seconds in, covers that, so the screens blink once and not twice.
+if [[ $reason == "plugged in" ]]; then
+  age=$(ps -o etimes= -p "$(pgrep -o -x Hyprland)" 2>/dev/null)
+  if (( ${age:-999} < 14 )); then
+    say "skipped, the login pass covers it"
+    exit 0
+  fi
+fi
+
 sleep "$delay"
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/yadrlite-monitor-wake.lock"
 flock 9
 
-# Login fires several of these within seconds (the monitor is reported added
-# twice, then the start passes); one that finished under 5 seconds ago covers
-# the next, which leaves two blinks at login instead of four.
+# A monitor can be reported added twice, and again by the wake itself; one that
+# finished under 5 seconds ago covers the next.
 stamp="${XDG_RUNTIME_DIR:-/tmp}/yadrlite-monitor-wake.last"
 if [[ -f $stamp ]] && (( $(date +%s) - $(<"$stamp") < 5 )); then
   say "skipped, a wake just ran"
@@ -428,12 +437,12 @@ if omarchy-hw-asus-rog && omarchy-hw-match "GZ302" && [ -f ~/.config/hypr/monito
 -- that as its own process (see workstation/omarchy-latest in the yadrlite
 -- dotfiles); it checks for an external monitor itself.
 local yadrlite_wake = os.getenv("HOME") .. "/.local/bin/yadrlite-monitor-wake"
--- At login, once after Omarchy's own startup reloads and again later.
+-- At login, once, after Omarchy's own startup reloads.
 hl.on("hyprland.start", function()
-  hl.exec_cmd(yadrlite_wake .. " 6 start")
-  hl.exec_cmd(yadrlite_wake .. " 15 'start, second pass'")
+  hl.exec_cmd(yadrlite_wake .. " 15 login")
 end)
--- A monitor plugged in during the session.
+-- A monitor plugged in during the session (the script leaves the ones reported
+-- during login to the pass above).
 hl.on("monitor.added", function(monitor)
   if monitor and not (monitor.name or ""):match("^(eDP|LVDS|DSI)-") then
     hl.exec_cmd(yadrlite_wake .. " 3 'plugged in'")

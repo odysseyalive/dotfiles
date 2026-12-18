@@ -66,8 +66,10 @@ wakes. `amdgpu.dcdebugmask` was not tried.
   the panel back with `omarchy-hyprland-monitor-clamshell`. It takes a flock,
   skips if a wake finished under 5 s ago, and logs each step under the tag
   `yadrlite-monitor-wake`.
-- `~/.config/hypr/monitors.lua`: `hyprland.start` runs the wake at 6 s and
-  15 s, and `monitor.added` (non-eDP) runs it at 3 s. The Samsung, matched by
+- `~/.config/hypr/monitors.lua`: `hyprland.start` runs the wake once, at 15 s
+  (until 2026-12-18 also at 6 s), and `monitor.added` (non-eDP) runs it at 3 s,
+  except in the first 14 s of a session, which the login pass covers. The user
+  asked for a single blink at login, the later one. The Samsung, matched by
   description, runs at `highres` and scale 1.25. Hyprland turns 1.2 into
   1.25, because it only accepts a scale that divides 3440x1440 evenly.
 - `workstation/omarchy-latest`: installs both, the wake gated with
