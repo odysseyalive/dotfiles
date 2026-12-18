@@ -478,21 +478,37 @@ fi
 # personal Lua file.
 log "nvidia environment variables handled by Omarchy 4 (nvidia.lua)"
 
-# improve sound: high sample-rate support + best-quality resampling + headroom
-# for the >100% software mixer. 48kHz default with adaptive switching up to
-# 192kHz; resample.quality 14 is the SoX resampler's top setting. Written with a
-# heredoc (not >>) so re-running the installer replaces rather than duplicates.
-mkdir -p ~/.config/pipewire/pipewire.conf.d
+# improve sound: 96 kHz by default, up to 192 kHz when the music is, and the SoX
+# resampler's top quality (14) for outputs that stop at 48 kHz (2026-12-18).
+# Apps read stream.properties from client.conf.d and pipewire-pulse.conf.d, not
+# from pipewire.conf.d, so the resampler setting goes in all three. Heredocs (not
+# >>) so re-running the installer replaces rather than duplicates.
+mkdir -p ~/.config/pipewire/{pipewire,client,pipewire-pulse}.conf.d
 cat >~/.config/pipewire/pipewire.conf.d/10-rates.conf <<'EOF'
 context.properties = {
-  default.clock.rate = 48000
-  default.clock.allowed-rates = [ 44100 48000 88200 96000 176400 192000 ]
+  # 96 kHz by default, higher when the music is. Outputs that cannot go that
+  # high run at their own maximum. The quantum values are 2x the 48 kHz ones,
+  # which keeps the buffer the same length in milliseconds.
+  default.clock.rate = 96000
+  default.clock.allowed-rates = [ 96000 176400 192000 ]
+  default.clock.quantum = 2048
+  default.clock.min-quantum = 64
+  default.clock.max-quantum = 4096
 }
 stream.properties = {
   resample.quality = 14
   channelmix.max-volume = 2.0
 }
 EOF
+for _conf in client pipewire-pulse; do
+  cat >~/.config/pipewire/$_conf.conf.d/10-resample.conf <<'EOF'
+# Apps read their resampler setting here, not from pipewire.conf.d.
+stream.properties = {
+  resample.quality = 14
+}
+EOF
+done
+unset _conf
 
 # Disable audio suspend-on-idle (works around a PipeWire bug where the card
 # returns from suspend with wrong/no audio). WirePlumber 0.5 removed the Lua
@@ -998,23 +1014,57 @@ EOF
   systemctl --user restart pipewire pipewire-pulse wireplumber
 fi
 
-# GZ302 built-in speakers: hold the ALC294 hardware Master at 0 dB. The
-# WirePlumber soft-mixer drop-ins make PipeWire do volume in software and never
-# touch the hardware mixer, so Master stays wherever ALSA left it. ALSA's
-# default left it at 60/87 (-20.25 dB), and the speakers sounded dead at
-# normal volume (2026-12-14). Store the state so alsa-restore keeps it at boot.
+# GZ302 built-in audio: let PipeWire drive the ALC294 hardware mixer. Omarchy's
+# ASUS fix and 50-volume-limit.conf put every card on soft-mixer, and then a port
+# change mutes the port it leaves and never unmutes the one it enters: the
+# headphone jack is silent, and so are the speakers once it is unplugged
+# (2026-12-18, omacom/omarchy#15990). It also left Master at ALSA's 60/87
+# default (-20.25 dB), so the speakers sounded dead (2026-12-14).
 if omarchy-hw-asus-rog && omarchy-hw-match "GZ302"; then
   _codec=$(grep -l 'ALC294' /proc/asound/card*/codec#* 2>/dev/null | head -1)
   if [ -n "$_codec" ]; then
     _card=$(basename "$(dirname "$_codec")")
-    log "GZ302: setting ALC294 hardware Master to 0 dB on ${_card}"
+    _pci=$(basename "$(readlink -f "/sys/class/sound/${_card}/device")" | tr : _)
+    log "GZ302: handing the ALC294 mixer on ${_card} to PipeWire"
     amixer -c "${_card#card}" -q sset Master 100% unmute
     sudo alsactl store
+    # zz- loads after alsa-soft-mixer.conf, which turns soft-mixer on.
+    cat >~/.config/wireplumber/wireplumber.conf.d/zz-gz302-hw-mixer.conf <<EOF
+# GZ302 built-in audio (ALC294): PipeWire drives the hardware mixer, so a port
+# change unmutes the headphone jack or the speakers (see omarchy-latest).
+monitor.alsa.rules = [
+  {
+    matches = [
+      { device.name = "alsa_card.pci-${_pci}" }
+      { node.name = "~alsa_output.pci-${_pci}.*" }
+    ]
+    actions = { update-props = { api.alsa.soft-mixer = false } }
+  }
+]
+EOF
+    systemctl --user restart wireplumber
+    sleep 3
+    # The hardware mixer also raises the mic to +30 dB at 100%; 50% is the
+    # level it had before.
+    pactl set-source-volume "alsa_input.pci-${_pci}.analog-stereo" 50% || true
   else
-    log "GZ302: ALC294 codec not found; speaker hardware level left unchanged"
+    log "GZ302: ALC294 codec not found; audio mixer left unchanged"
   fi
-  unset _codec _card
+  unset _codec _card _pci
 fi
+
+# AB13X USB headset adapter (001f:0b21): hold its hardware volume at 0 dB. With
+# soft-mixer on, the volume keys never reach it, and ALSA's default left it at
+# -20 dB, too quiet to hear (2026-12-18). Storing the state covers reboots and
+# replugs, since udev restores each card from it. Needs the adapter plugged in.
+_usbid=$(grep -lix '001f:0b21' /proc/asound/card*/usbid 2>/dev/null | head -1)
+if [ -n "$_usbid" ]; then
+  _card=$(basename "$(dirname "$_usbid")")
+  log "AB13X adapter: setting hardware volume to 0 dB on ${_card}"
+  amixer -c "${_card#card}" -q sset PCM 100% unmute
+  sudo alsactl store "${_card#card}"
+fi
+unset _usbid _card
 
 # Accurate/flat path for the ThinkPad Thunderbolt 3 Dock line-out. The dock feeds
 # EXTERNAL powered speakers whose response we have not measured, so there is no
