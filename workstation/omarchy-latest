@@ -330,6 +330,119 @@ elif [ -f ~/.config/hypr/input.conf ]; then
   sed -i "s/^[[:space:]]*kb_options[[:space:]]*=.*/  kb_options = ${kb_options}/" ~/.config/hypr/input.conf
   sed -i 's/^\([[:space:]]*\)natural_scroll[[:space:]]*=.*/\1natural_scroll = true/' ~/.config/hypr/input.conf
 fi
+
+# Screen scale: the Samsung S34J55x ultrawide at 1.25x. The laptop panel keeps
+# Omarchy's own scale (2 on the GZ302). 1.2 was asked for, but Hyprland only
+# takes a scale that divides 3440x1440 evenly and turns 1.2 into 1.25; the next
+# step down is 1.0667. "highres" picks 3440x1440 at its best rate on either
+# port (75 Hz over DisplayPort, 50 Hz over HDMI). A choice saved in the
+# display panel (Super+Ctrl+D) still wins over this.
+if [ -f ~/.config/hypr/monitors.lua ]; then
+  sed -i '/^-- yadrlite: screen scale$/,/^hl.monitor({ output = "desc:Samsung Electric Company S34J55x".*$/d' ~/.config/hypr/monitors.lua
+  sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' ~/.config/hypr/monitors.lua
+  cat >>~/.config/hypr/monitors.lua <<'LUA'
+
+-- yadrlite: screen scale
+-- Samsung S34J55x ultrawide at 1.25x, full resolution on either port.
+hl.monitor({ output = "desc:Samsung Electric Company S34J55x", mode = "highres", position = "auto", scale = 1.25 })
+LUA
+  log "Samsung S34J55x scale 1.25 written to monitors.lua"
+fi
+
+# GZ302 (Radeon 8060S): an external monitor stays black after login or a
+# replug, though Hyprland reports it on (the Samsung S34J55x at 3440x1440@75
+# over DisplayPort). Turning every display off together and back on brings the
+# picture up, but only with the laptop panel among them: turning off the
+# external monitor alone (as when the panel is off with the lid closed),
+# changing its mode, power-cycling the monitor, amdgpu.sg_display=0,
+# AQ_SPLASH_ADOPT unset and a reboot don't (tested 2026-12-17).
+# yadrlite-monitor-wake does that off-and-on as its own process, because
+# Omarchy reloads Hyprland in the first seconds of a session and a reload drops
+# Hyprland's pending timers (a timer-based version never fired at login). With
+# the lid closed it turns the panel on for the off-and-on, then hands it back
+# to Omarchy's clamshell mode. Each step is logged:
+#   journalctl -t yadrlite-monitor-wake
+if omarchy-hw-asus-rog && omarchy-hw-match "GZ302"; then
+  mkdir -p ~/.local/bin
+  cat >~/.local/bin/yadrlite-monitor-wake <<'WAKE'
+#!/bin/bash
+# Bring up an external monitor that stays black on the GZ302: every display,
+# the laptop panel included, off for 2 seconds and back on, after $1 seconds.
+# Written by workstation/omarchy-latest (yadrlite dotfiles).
+delay="${1:-3}"
+reason="${2:-manual}"
+say() { logger -t yadrlite-monitor-wake "$* ($reason)"; }
+
+sleep "$delay"
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/yadrlite-monitor-wake.lock"
+flock 9
+
+# Login fires several of these within seconds (the monitor is reported added
+# twice, then the start passes); one that finished under 5 seconds ago covers
+# the next, which leaves two blinks at login instead of four.
+stamp="${XDG_RUNTIME_DIR:-/tmp}/yadrlite-monitor-wake.last"
+if [[ -f $stamp ]] && (( $(date +%s) - $(<"$stamp") < 5 )); then
+  say "skipped, a wake just ran"
+  exit 0
+fi
+
+external=$(hyprctl monitors all -j | jq -r '[.[] | select((.name | test("^(eDP|LVDS|DSI)-") | not) and .disabled == false)] | length')
+if [[ ${external:-0} -eq 0 ]]; then
+  say "no external monitor, nothing to do"
+  exit 0
+fi
+
+internal=$(omarchy-hyprland-monitor-laptop)
+panel_back=0
+if [[ -n $internal ]] && hyprctl monitors all -j | jq -e --arg n "$internal" '.[] | select(.name == $n) | .disabled' >/dev/null; then
+  say "laptop panel is off (lid closed), turning it on for the wake"
+  hyprctl eval "hl.monitor({ output = \"$internal\", disabled = false, mode = \"preferred\", position = \"auto\", scale = \"auto\" })" >/dev/null
+  panel_back=1
+  sleep 2
+fi
+
+say "displays off"
+hyprctl dispatch 'hl.dsp.dpms({ action = "off" })' >/dev/null
+sleep 2
+hyprctl dispatch 'hl.dsp.dpms({ action = "on" })' >/dev/null
+say "displays on"
+date +%s >"$stamp"
+
+if (( panel_back )); then
+  sleep 2
+  omarchy-hyprland-monitor-clamshell
+  say "laptop panel handed back to clamshell mode"
+fi
+WAKE
+  chmod +x ~/.local/bin/yadrlite-monitor-wake
+  log "yadrlite-monitor-wake installed"
+fi
+if omarchy-hw-asus-rog && omarchy-hw-match "GZ302" && [ -f ~/.config/hypr/monitors.lua ]; then
+  sed -i '/^-- yadrlite: external monitor wake$/,/^-- yadrlite: end external monitor wake$/d' ~/.config/hypr/monitors.lua
+  sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' ~/.config/hypr/monitors.lua
+  cat >>~/.config/hypr/monitors.lua <<'LUA'
+
+-- yadrlite: external monitor wake
+-- External monitors show black on this GZ302 until every display, the laptop
+-- panel included, is turned off and on together. yadrlite-monitor-wake does
+-- that as its own process (see workstation/omarchy-latest in the yadrlite
+-- dotfiles); it checks for an external monitor itself.
+local yadrlite_wake = os.getenv("HOME") .. "/.local/bin/yadrlite-monitor-wake"
+-- At login, once after Omarchy's own startup reloads and again later.
+hl.on("hyprland.start", function()
+  hl.exec_cmd(yadrlite_wake .. " 6 start")
+  hl.exec_cmd(yadrlite_wake .. " 15 'start, second pass'")
+end)
+-- A monitor plugged in during the session.
+hl.on("monitor.added", function(monitor)
+  if monitor and not (monitor.name or ""):match("^(eDP|LVDS|DSI)-") then
+    hl.exec_cmd(yadrlite_wake .. " 3 'plugged in'")
+  end
+end)
+-- yadrlite: end external monitor wake
+LUA
+  log "GZ302 external monitor wake written to monitors.lua"
+fi
 if pgrep -x "Hyprland" >/dev/null; then
   hyprctl reload
   log "hyprland configuration reloaded"
