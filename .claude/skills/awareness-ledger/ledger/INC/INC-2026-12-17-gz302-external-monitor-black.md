@@ -30,6 +30,7 @@ cable, adapter and monitor were fine.
 | 21:05 | A Lua `hl.timer` wake on `hyprland.start`/`monitor.added` never fired at login. The `monitor.removed` wake on lid close ran, but it didn't help |
 | 21:16 | Rewritten as `~/.local/bin/yadrlite-monitor-wake` (its own process; turns the panel on first when the lid is closed). Tested with the panel off: the Samsung came back |
 | 21:20 | Reboot: the wake ran at login (logged in `journalctl -t yadrlite-monitor-wake`) and the user confirmed "that worked!" |
+| 22:28 | Reboot without `AQ_NO_ATOMIC`/`AQ_NO_MODIFIERS`: two wakes ran at login, the repeats were skipped, and the user confirmed "this works" |
 
 ## Root Cause
 
@@ -74,8 +75,8 @@ wakes. `amdgpu.dcdebugmask` was not tried.
   checked and writes no second copy.
 - Removed: `amdgpu.sg_display=0`. `AQ_NO_ATOMIC`/`AQ_NO_MODIFIERS` were moved to
   `~/.local/state/yadrlite-backup/40-external-monitor.2026-12-17`.
-- **Open:** with those two variables gone, the wake hasn't yet been seen
-  working at a login. HDMI wasn't re-tested with the wake. Powering on with
+- Confirmed at login without those two variables (22:28).
+- **Open:** HDMI wasn't re-tested with the wake. Powering on with
   the keyboard cover closed doesn't work, which looks like firmware: the
   GZ302's `asus-armoury` attributes have no lid option.
 
