@@ -1950,6 +1950,16 @@ for _netscript in net-doctor wifi-band-prefer; do
   fi
 done
 
+# `raven` runs Windows programs with Raven; `raven update` installs the nightly
+# build, so nothing is downloaded here.
+if [ -f "$SCRIPT_DIR/workstation/scripts/raven" ]; then
+  cp "$SCRIPT_DIR/workstation/scripts/raven" ~/.local/bin/raven
+  chmod +x ~/.local/bin/raven
+  log "installed raven (run 'raven update' to download Raven itself)"
+else
+  log "WARNING: raven not found in the repo; skipped."
+fi
+
 # Wi-Fi power saving parks the radio between beacons to save battery, which adds
 # tens of milliseconds to every exchange and is a common cause of choppy audio
 # and laggy SSH. Omarchy already ships this as

@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# raven - run Windows programs with Raven (github.com/mirkobrombin/raven).
+#
+#   raven                     open Raven's control panel
+#   raven FILE.exe [args]     run a Windows program or installer
+#   raven update              download the latest nightly build and install it
+#   raven --OPTION ...        pass options straight to Raven (--list-apps, ...)
+#
+# The build lives in ~/.local/opt/raven. Windows programs and their settings
+# live in ~/.local/share/raven, which this script never touches.
+#
+# Not the AUR's raven / raven-bin: those are an unrelated R code checker.
+
+set -euo pipefail
+
+DIR="$HOME/.local/opt/raven"
+BIN="$DIR/runtime/raven"
+URL=https://github.com/mirkobrombin/raven/releases/download/nightly
+ARCHIVE=raven-nightly-linux-x86_64.tar.gz
+
+die() { printf 'raven: %s\n' "$1" >&2; exit 1; }
+
+build_id() {
+  sed -n 's/.*"revision": *"\([0-9a-f]\{7\}\).*/\1/p' "$1/BUILD-INFO.json" 2>/dev/null | head -1
+}
+
+# Unpack beside the install and swap only once the checksum has passed, so a
+# failed download leaves the working build alone.
+update() {
+  local old new
+  [ "$(uname -sm)" = "Linux x86_64" ] || die "the nightly build is for Linux x86_64 only"
+  # Raven loads its DLLs from this folder while a program runs.
+  ! pgrep -f "^$DIR/runtime/" >/dev/null || die "close the running Windows programs first"
+
+  mkdir -p "${DIR%/*}"
+  TMP=$(mktemp -d "${DIR%/*}/.raven-update.XXXXXX")
+  trap 'rm -rf "$TMP"' EXIT
+
+  curl -fsSL -o "$TMP/SHA256SUMS" "$URL/SHA256SUMS" || die "could not download the checksums"
+  curl -fL --progress-bar -o "$TMP/$ARCHIVE" "$URL/$ARCHIVE" || die "could not download the nightly build"
+  (cd "$TMP" && sha256sum --check --ignore-missing SHA256SUMS) || die "checksum mismatch; nothing was changed"
+
+  # The archive has no top folder.
+  mkdir "$TMP/new"
+  tar -xzf "$TMP/$ARCHIVE" -C "$TMP/new" || die "could not unpack the nightly build"
+  [ -x "$TMP/new/runtime/raven" ] || die "the archive has no runtime/raven; nothing was changed"
+
+  old=$(build_id "$DIR" || true)
+  new=$(build_id "$TMP/new" || true)
+  if [ -d "$DIR" ]; then mv "$DIR" "$TMP/old"; fi
+  if ! mv "$TMP/new" "$DIR"; then
+    if [ -d "$TMP/old" ]; then mv "$TMP/old" "$DIR"; fi
+    die "could not install the new build"
+  fi
+  printf 'raven: %s -> %s\n' "${old:-not installed}" "${new:-unknown}"
+}
+
+case "${1:-}" in
+  update) update; exit ;;
+  -h | --help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit ;;
+esac
+
+[ -x "$BIN" ] || die "not installed yet; run: raven update"
+
+# Raven ends a program at the first Windows function it lacks. With this set,
+# the call fails instead and the program goes on; the missing name is still
+# printed. Inno Setup 7 installers need it (IsWow64GuestMachineSupported).
+export RAVEN_CONTINUE_UNIMPLEMENTED=1
+
+# RAVEN_GUEST_NAME reaches the Windows program as NAME. gRPC's own DNS client
+# cannot reach the DNS servers under Raven ("Could not contact DNS servers",
+# seen in NWS Desktop's sync), so have it use the system's lookup.
+export RAVEN_GUEST_GRPC_DNS_RESOLVER=native
+
+case "${1:-}" in
+  --*) exec "$BIN" "$@" ;;
+  "") set -- "$DIR/runtime/control.exe" ;;
+esac
+
+[ -f "$1" ] || die "no such file: $1"
+program=$1
+shift
+# Raven takes the program's own arguments after --.
+[ $# -eq 0 ] || set -- -- "$@"
+exec "$BIN" --run-process --execution=native --desktop=wayland "$program" "$@"
