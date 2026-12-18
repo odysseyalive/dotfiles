@@ -67,3 +67,14 @@ and `tmux a -t <session_no>` to join them. Use
 - `Ctrl-a r`: Reload tmux configuration file
 - `Ctrl-a Ctrl-l`: Clear screen (alternative to clear command)
 
+#### Restoring the Configuration
+
+Omarchy's menu (Update > Config > Tmux) replaces this config with its own: the
+prefix becomes Ctrl-Space and the status bar moves to the top. To put it back:
+
+```sh
+bash ~/.yadrlite/setup.sh restore
+```
+
+A running tmux is reloaded with its sessions kept. The replaced file goes to
+`~/.yadrlite/backup/`.

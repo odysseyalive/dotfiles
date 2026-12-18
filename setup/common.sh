@@ -80,3 +80,92 @@ install_tmux_revive() {
   fi
   rm -f "$_revive_sh"
 }
+
+# Puts YADRLite's tmux config back after something replaced it. Omarchy's menu
+# (Update > Config > Tmux, omarchy-refresh-tmux) copies its stock config over
+# ~/.config/tmux/tmux.conf, which lands in $YADR_DIR/tmux.conf through the
+# symlink. $1 is the repo's tmux/tmux.conf. Whatever is replaced is kept in
+# $YADR_DIR/backup/, and tmux-revive's block is carried over. With none to carry,
+# tmux-revive puts its own back.
+restore_tmux_conf() {
+  _src="$1"
+  _conf="$YADR_DIR/tmux.conf"
+  _bak="$YADR_DIR/$DOTFILES_OLD/tmux.conf.$(date +%Y%m%d-%H%M%S)"
+  if [ ! -s "$_src" ] || [ ! -d "$YADR_DIR" ]; then
+    echo "Error: can't restore tmux.conf ($_src or $YADR_DIR not found)"
+    return 1
+  fi
+  _new="$(mktemp "${TMPDIR:-/tmp}/yadrlite-tmux.XXXXXX")" || return 1
+  _old="$(mktemp "${TMPDIR:-/tmp}/yadrlite-tmux.XXXXXX")" || return 1
+  [ ! -f "$_conf" ] || cat "$_conf" >"$_old"
+  cat "$_src" >"$_new"
+  _block="$(sed -n '/^# >>> tmux-revive >>>$/,/^# <<< tmux-revive <<<$/p' "$_old")"
+  [ -z "$_block" ] || printf '\n%s\n' "$_block" >>"$_new"
+
+  echo "==> Restoring tmux.conf..."
+  mkdir -p "$YADR_DIR/$DOTFILES_OLD" "$HOME/.config/tmux"
+  if cmp -s "$_new" "$_old"; then
+    echo "  -> $_conf is already YADRLite's"
+  else
+    if [ -s "$_old" ] && ! cp "$_old" "$_bak"; then
+      echo "Error: couldn't back up $_conf, so it was left alone"
+      rm -f "$_new" "$_old"
+      return 1
+    fi
+    if ! cat "$_new" >"$_conf"; then
+      echo "Error: couldn't write $_conf (the previous one is $_bak)"
+      rm -f "$_new" "$_old"
+      return 1
+    fi
+    echo "  -> Restored $_conf"
+    [ ! -s "$_old" ] || echo "  -> Kept the replaced one as $_bak"
+  fi
+
+  for _link in "$HOME/.tmux.conf" "$HOME/.config/tmux/tmux.conf"; do
+    [ "$(readlink "$_link")" != "$_conf" ] || continue
+    if [ -e "$_link" ] || [ -L "$_link" ]; then
+      _name="$(printf '%s' "${_link#"$HOME"/}" | tr '/' '_')"
+      mv "$_link" "$_bak.$_name" || continue
+      echo "  -> Kept $_link as $_bak.$_name"
+    fi
+    ln -s "$_conf" "$_link" && echo "  -> Linked $_link"
+  done
+
+  if command -v tmux >/dev/null 2>&1 && tmux list-sessions >/dev/null 2>&1; then
+    reload_tmux_conf "$_conf" "$_old"
+  fi
+  rm -f "$_new" "$_old"
+}
+
+# Loads config $1 into the running tmux, sessions untouched. Sourcing alone
+# would leave behind whatever the previous config ($2) set and $1 doesn't, so
+# its options and every key binding go back to tmux's defaults first.
+reload_tmux_conf() {
+  _keys="$(mktemp "${TMPDIR:-/tmp}/yadrlite-keys.XXXXXX")" || return 1
+  awk '$1 ~ /^(set|setw|set-option|set-window-option)$/ {
+    for (i = 2; i <= NF; i++) if ($i !~ /^-/) { print $i; break }
+  }' "$2" | sort -u | while read -r _opt; do
+    case "$_opt" in
+      # tmux-revive keeps its state in @revive-*; unset, default-shell is /bin/sh.
+      @revive-* | default-shell) ;;
+      *) tmux set-option -gu "$_opt" </dev/null 2>/dev/null ;;
+    esac
+  done
+  tmux -L yadrlite-keys -f /dev/null start-server \; list-keys >"$_keys" 2>/dev/null
+  if [ -s "$_keys" ]; then
+    for _table in root prefix copy-mode copy-mode-vi; do
+      tmux unbind-key -a -T "$_table" 2>/dev/null
+    done
+    tmux source-file "$_keys"
+  fi
+  rm -f "$_keys"
+  if ! tmux source-file "$1"; then
+    echo "  !! tmux reported errors loading $1"
+    return 1
+  fi
+  # The key reset dropped tmux-revive's click binding; its block brings it back.
+  if [ -f "$TMUX_REVIVE_APP/revive.tmux" ] && ! grep -q '^# >>> tmux-revive >>>$' "$1"; then
+    tmux run-shell "'$TMUX_REVIVE_APP/revive.tmux'"
+  fi
+  echo "  -> Reloaded the running tmux (sessions kept)"
+}

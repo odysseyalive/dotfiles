@@ -47,6 +47,14 @@ Executes cumulative pre/post hooks found in `setup/migrations/v*` (e.g., migrati
 zsh ~/.yadrlite/setup.zsh update
 ```
 
+## Restore tmux.conf
+
+```bash
+zsh ~/.yadrlite/setup.zsh restore
+```
+
+Puts `tmux/tmux.conf` back as `~/.yadrlite/tmux.conf`, repairs the two symlinks to it, and reloads a running tmux without closing sessions. The replaced file goes to `~/.yadrlite/backup/`.
+
 ## Uninstall and Restore
 
 ```bash

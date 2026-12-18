@@ -13,6 +13,11 @@ if [[ -x "$SCRIPT_DIR/setup/${action}.sh" && "$action" != "setup" ]]; then
   exit $?
 fi
 
+if [[ "$action" == "restore" ]]; then
+  restore_tmux_conf "$SCRIPT_DIR/tmux/tmux.conf"
+  exit $?
+fi
+
 # Argument parsing for scalable setup
 OS_OVERRIDE=""
 typeset -a FEATURES=()
@@ -94,6 +99,7 @@ if [[ "$action" == "help" ]]; then
   echo "  omarchy   - Alias for --linux --with-omarchy"
   echo "  keyboard  - Alias for --with-keyboard"
   echo "  update    - Alias for --upgrade"
+  echo "  restore   - Put YADRLite's tmux.conf back (e.g. after Omarchy replaced it)"
   echo "  remove    - Alias for uninstall.sh"
   exit 0
 fi

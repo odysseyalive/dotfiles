@@ -17,6 +17,7 @@ Installation and lifecycle management for the YADRLite dotfiles package.
 - `zsh ~/.yadrlite/setup.zsh --with-langs` — install all ASDF-managed languages
 - `zsh ~/.yadrlite/setup.zsh --migrate` — apply rolling migrations in `setup/migrations/v*`
 - `zsh ~/.yadrlite/setup.zsh update` — update dotfiles and components
+- `zsh ~/.yadrlite/setup.zsh restore` — put tmux.conf back after Omarchy (or anything else) replaced it
 - `zsh ~/.yadrlite/setup.zsh remove` — restore backups and uninstall
 
 All original dotfiles are backed up to `~/.yadrlite/backup/` before installation.

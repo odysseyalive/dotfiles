@@ -31,6 +31,7 @@ Available actions:
   keyboard  - Alias for --with-keyboard
   gnu       - Alias for --with-gnu (linuxify on macOS)
   update    - Alias for --upgrade
+  restore   - Put YADRLite's tmux.conf back (e.g. after Omarchy replaced it)
   remove    - Run uninstall.sh
   help      - Show this message
 
@@ -59,7 +60,7 @@ else
   action="$1"
 fi
 
-KNOWN_ACTIONS="setup macos omarchy linux tools keyboard gnu linuxify update upgrade remove uninstall"
+KNOWN_ACTIONS="setup macos omarchy linux tools keyboard gnu linuxify update upgrade restore remove uninstall"
 _action_valid=0
 for _known in $KNOWN_ACTIONS; do
   [ "$action" = "$_known" ] && { _action_valid=1; break; }
@@ -75,6 +76,11 @@ fi
 # Legacy compat: run specific files if invoked directly
 if [ -x "$SCRIPT_DIR/setup/${action}.sh" ] && [ "$action" != "setup" ]; then
   exec "$SCRIPT_DIR/setup/${action}.sh"
+fi
+
+if [ "$action" = "restore" ]; then
+  restore_tmux_conf "$SCRIPT_DIR/tmux/tmux.conf"
+  exit $?
 fi
 
 OS_OVERRIDE=""
