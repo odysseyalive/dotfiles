@@ -154,6 +154,29 @@ if omarchy-hw-asus-rog && omarchy-hw-match "GZ302"; then
     sudo usermod -aG users "$USER"
     log "GZ302: added $USER to users for z13ctl; reboot before using z13gui"
   fi
+  # z13ctl setup (run by z13ctl-bin 1.4.4) grants hidraw interface 00 for both
+  # the keyboard (0b05:1a30) and the lightbar (0b05:18c6). On 18c6, interface 00
+  # is a boot keyboard and the Aura lighting report (0x5d) is on interface 02, so
+  # z13gui said 'device "lightbar" not found' and the group could read raw
+  # keystrokes from 18c6 interface 00 (2026-12-17). The package runs setup again
+  # on every upgrade, rewriting 99-z13ctl.rules, so the fix is a file of our own
+  # that setup never touches and that sorts after it ("99-zz" > "99-z1"; a name
+  # like 99-z13ctl-lightbar would sort before, since '-' < '.'). Its plain "="
+  # assignments override z13ctl's: grant 02, and lock 00 back to root.
+  z13fix=/etc/udev/rules.d/99-zz-z13ctl-lightbar.rules
+  z13want='# yadrlite: ROG Flow Z13 lightbar (0b05:18c6). Lighting is on interface 02,
+# not 00 as z13ctl setup grants; 00 is a boot keyboard, so lock it back to root.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="18c6", ENV{ID_USB_INTERFACE_NUM}=="02", MODE="0660", GROUP="users"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="18c6", ENV{ID_USB_INTERFACE_NUM}=="00", MODE="0600", GROUP="root"'
+  if [ "$(cat "$z13fix" 2>/dev/null)" != "$z13want" ]; then
+    printf '%s\n' "$z13want" | sudo tee "$z13fix" >/dev/null
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --subsystem-match=hidraw
+    sudo udevadm settle
+    # The daemon only picks up devices when it starts.
+    systemctl --user try-restart z13ctl.service 2>/dev/null || true
+    log "GZ302: z13ctl lightbar access on hidraw interface 02 ($z13fix)"
+  fi
   # The packages enable the units but start nothing until the next login.
   systemctl --user enable z13ctl.socket z13ctl.service z13gui.service 2>/dev/null || true
   if [ -f /etc/asusd/asusd.ron ] &&
