@@ -325,6 +325,20 @@ hl.config({
 })
 LUA
   log "keyboard overrides written to input.lua (layout: ${kb_layout})"
+
+  # AB13X USB headset adapter (001f:0b21, "Generic CS202"): turn its buttons
+  # off. It sends play/pause by itself, 17 times in 20 s with them on and none
+  # with them off (2026-12-18). Its sound and mic are separate and keep working,
+  # as does everything else on the same hub.
+  sed -i '/^-- yadrlite: AB13X buttons off$/,/^hl.device({ name = "generic-cs202".*$/d' ~/.config/hypr/input.lua
+  sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' ~/.config/hypr/input.lua
+  cat >>~/.config/hypr/input.lua <<'LUA'
+
+-- yadrlite: AB13X buttons off
+-- This USB headset adapter presses play/pause by itself. Its sound still works.
+hl.device({ name = "generic-cs202", enabled = false })
+LUA
+  log "AB13X adapter buttons turned off in input.lua"
 elif [ -f ~/.config/hypr/input.conf ]; then
   # Legacy pre-Omarchy-4 config.
   sed -i "s/^[[:space:]]*kb_options[[:space:]]*=.*/  kb_options = ${kb_options}/" ~/.config/hypr/input.conf
