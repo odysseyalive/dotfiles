@@ -108,6 +108,7 @@ install package extra/audacity
 install package extra/playerctl  # media control for voice commands (SUPER+ALT+C)
 install package extra/obs-studio
 install package omarchy/lmstudio
+install package omarchy/opencode-desktop
 install package extra/virtualbox-host-dkms
 install package extra/telegram-desktop
 install package extra/podman extra/buildah
@@ -128,6 +129,7 @@ install package extra/krita-plugin-gmic
 install package extra/rsync extra/rclone extra/wget
 install package extra/lsof extra/strace
 install package extra/gdb extra/ltrace
+install package extra/python-capstone  # disassembler library (DOS game reverse engineering)
 install package extra/htop extra/tree
 install package extra/bind extra/openbsd-netcat extra/traceroute
 install package extra/pdfarranger
@@ -2019,7 +2021,8 @@ sudo pacman -Scc --noconfirm
 #   inform7-ide lectrote-bin               interactive fiction tools
 #   hplip-plugin                           HP printer/scanner plugin
 #   python-azure-cognitiveservices-speech  Azure speech SDK
-log "AUR packages are not installed by this script. Install by hand if wanted: insync ghostty-git inform7-ide lectrote-bin hplip-plugin python-azure-cognitiveservices-speech"
+#   dosbox-x                               DOS emulator with a debugger (DOS game reverse engineering)
+log "AUR packages are not installed by this script. Install by hand if wanted: insync ghostty-git inform7-ide lectrote-bin hplip-plugin python-azure-cognitiveservices-speech dosbox-x"
 
 log "Installation complete.  Please reboot your system."
 printf "\r# # # # # # # # # # # # # # # # # # # # # # # # # # # # # #\r"
