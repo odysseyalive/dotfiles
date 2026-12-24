@@ -1759,6 +1759,26 @@ LUA
   log "workspace layout keys rebound to skip floating"
 fi
 
+# No scroll-wheel window or workspace switching. Omarchy binds SUPER+ALT+scroll
+# to next/previous window in group and SUPER+scroll to next/previous
+# workspace. Push-to-talk holds SUPER+ALT+V and the kitty windows share a
+# group, so brushing the trackpad mid-dictation swapped the terminal; letting
+# go of ALT first leaves SUPER held, so the workspace scroll goes too. The
+# keyboard group and workspace keys stay.
+if [ -f ~/.config/hypr/bindings.lua ] &&
+  ! grep -qF "yadrlite: no scroll switching" ~/.config/hypr/bindings.lua; then
+  cat >>~/.config/hypr/bindings.lua <<'LUA'
+
+-- yadrlite: no scroll switching — a trackpad scroll while SUPER+ALT is held
+-- for push-to-talk must not change the window or workspace (see omarchy-latest).
+hl.unbind("SUPER + ALT + mouse_down")
+hl.unbind("SUPER + ALT + mouse_up")
+hl.unbind("SUPER + mouse_down")
+hl.unbind("SUPER + mouse_up")
+LUA
+  log "scroll-wheel window and workspace switching unbound in bindings.lua"
+fi
+
 # Every notification toast closes after 5 seconds. Omarchy's notification
 # service hardcodes the timing: 5s low, 8s normal, up to 30s when the sender asks,
 # and never for critical or --sticky ones, which wait for a click (voxtype's
