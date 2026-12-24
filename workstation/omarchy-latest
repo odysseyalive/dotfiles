@@ -133,6 +133,14 @@ install package extra/python-capstone  # disassembler library (DOS game reverse 
 install package extra/htop extra/tree
 install package extra/bind extra/openbsd-netcat extra/traceroute
 install package extra/pdfarranger
+install package extra/xorg-server-xvfb
+install package extra/flatpak
+# Inform 7 IDE, a per-user flatpak from its Flathub flatpakref (this also adds
+# the user flathub remote).
+if ! flatpak --user info com.inform7.IDE >/dev/null 2>&1; then
+  flatpak install --user --noninteractive -y --from https://dl.flathub.org/repo/appstream/com.inform7.IDE.flatpakref ||
+    log "There was a problem installing the Inform 7 flatpak."
+fi
 # z13gui, the overlay GUI for z13ctl (RGB, fan curves, TDP, tablet mode) on the
 # ROG Flow Z13. Both are AUR-only: the one exception to the pacman-only rule
 # above, made at the user's request, and limited to the GZ302.
