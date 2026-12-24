@@ -101,6 +101,22 @@ else
   sudo pacman -Syu --noconfirm
 fi
 install package extra/ranger
+# ueberzugpp, for terminal image previews. ranger itself uses its kitty method
+# (ranger/plugins/kitty_tmux.py makes that work inside tmux). Left to choose,
+# ueberzugpp picks its Wayland output on Hyprland, a separate window that tiles
+# over the terminal, so pin it to kitty output.
+install package extra/ueberzugpp
+mkdir -p ~/.config/ueberzugpp
+cat >~/.config/ueberzugpp/config.json <<'JSON'
+{
+  "layer": {
+    "silent": true,
+    "use-escape-codes": false,
+    "no-stdin": false,
+    "output": "kitty"
+  }
+}
+JSON
 install package extra/kitty
 install package extra/tmux
 install package extra/virtualbox
