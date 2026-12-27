@@ -147,6 +147,7 @@ install package extra/lsof extra/strace
 install package extra/gdb extra/ltrace
 install package extra/python-capstone  # disassembler library (DOS game reverse engineering)
 install package extra/htop extra/tree
+install package extra/nvtop extra/amdgpu_top  # GPU monitors (nvtop: any vendor; amdgpu_top: AMD, more detail)
 install package extra/bind extra/openbsd-netcat extra/traceroute
 install package extra/pdfarranger
 install package extra/xorg-server-xvfb
@@ -1226,6 +1227,18 @@ else
 fi
 [ -f ~/.local/bin/omarchy-volume ] && chmod +x ~/.local/bin/omarchy-volume
 log "one-knob volume control script installed"
+
+# amdgpu_top only draws in its own fixed RGB themes. This wrapper, ahead of it on
+# PATH, rewrites them to the terminal's palette so it follows the system colors.
+if [ -f "$SCRIPT_DIR/workstation/scripts/amdgpu_top" ]; then
+  cp "$SCRIPT_DIR/workstation/scripts/amdgpu_top" ~/.local/bin/amdgpu_top
+  chmod +x ~/.local/bin/amdgpu_top
+elif [ -f ~/.yadrlite/workstation/scripts/amdgpu_top ]; then
+  cp ~/.yadrlite/workstation/scripts/amdgpu_top ~/.local/bin/amdgpu_top
+  chmod +x ~/.local/bin/amdgpu_top
+else
+  log "WARNING: workstation/scripts/amdgpu_top not found; amdgpu_top keeps its own colors"
+fi
 
 # Volume keys: one knob up to 200%. Omarchy 4's native omarchy-audio-output-volume
 # moves the same physical sink but clamps at 100%, so the keys are overridden. A tiny

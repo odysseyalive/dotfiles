@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# amdgpu_top in the terminal's own colors. Its TUI has two built-in themes sent
+# as fixed RGB and no setting to change them, so this runs the real program in a
+# pty and rewrites those RGB codes to palette ones. Colors it does not know pass
+# through unchanged. Installed to ~/.local/bin by workstation/omarchy-latest.
+
+real=/usr/bin/amdgpu_top
+[ -x "$real" ] || { echo "amdgpu_top: $real not found" >&2; exit 127; }
+
+# Piped output (JSON, dumps) and a missing python3 get the real program as is.
+if [ ! -t 0 ] || [ ! -t 1 ] || ! command -v python3 >/dev/null; then
+  exec "$real" "$@"
+fi
+
+exec python3 -I -c "$(cat <<'PY'
+import fcntl, os, pty, re, select, signal, sys, termios, tty
+
+BASE = {(253, 253, 253), (37, 38, 39)}          # text and background, both themes
+ACCENT = {(21, 160, 133), (236, 22, 22)}        # titles and selection: dark, light
+SHADOW = {(53, 54, 55), (28, 153, 243)}         # window shadow: dark, light
+RUN = re.compile(rb'(?:\x1b\[[34]8;2;\d+;\d+;\d+m)+')
+ONE = re.compile(rb'\x1b\[([34])8;2;(\d+);(\d+);(\d+)m')
+PARTIAL = re.compile(rb'\x1b(?:\[[0-9;:?]*)?$')  # escape cut off by the read size
+cur = {b'3': None, b'4': None}
+
+
+def code(layer, rgb):
+    if rgb in ACCENT:
+        return layer + b'6'
+    if rgb in SHADOW:
+        return b'90' if layer == b'3' else b'100'
+    if rgb in BASE:
+        # Text on the accent needs the dark palette color to stay readable.
+        return b'30' if layer == b'3' and cur[b'4'] in ACCENT else layer + b'9'
+    return layer + b'8;2;%d;%d;%d' % rgb
+
+
+def recolor(match):
+    for layer, *rgb in ONE.findall(match.group()):
+        cur[layer] = tuple(map(int, rgb))
+    return b'\x1b[' + b';'.join(code(l, c) for l, c in cur.items() if c) + b'm'
+
+
+def resize(*_):
+    size = fcntl.ioctl(1, termios.TIOCGWINSZ, bytes(8))
+    fcntl.ioctl(master, termios.TIOCSWINSZ, size)
+
+
+def write(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+# The child waits for the pty to have the terminal's size before it starts.
+ready, go = os.pipe()
+pid, master = pty.fork()
+if pid == 0:
+    os.close(go)
+    os.read(ready, 1)
+    os.close(ready)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(ready)
+resize()
+os.close(go)
+signal.signal(signal.SIGWINCH, resize)
+for sig in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, lambda s, _: os.kill(pid, s))
+
+saved = termios.tcgetattr(0)
+tty.setraw(0)
+inputs, held = [master, 0], b''
+try:
+    while True:
+        ready_fds = select.select(inputs, [], [])[0]
+        if master in ready_fds:
+            try:
+                data = os.read(master, 65536)
+            except OSError:  # EIO: the program exited
+                data = b''
+            if not data:
+                break
+            data = held + data
+            cut = PARTIAL.search(data)
+            held = data[cut.start():] if cut else b''
+            write(1, RUN.sub(recolor, data[:len(data) - len(held)]))
+        if 0 in ready_fds:
+            data = os.read(0, 65536)
+            if data:
+                write(master, data)
+            else:
+                inputs.remove(0)
+    write(1, held)
+finally:
+    termios.tcsetattr(0, termios.TCSADRAIN, saved)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) & 255)
+PY
+)" "$real" "$@"
