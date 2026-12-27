@@ -1240,6 +1240,43 @@ else
   log "WARNING: workstation/scripts/amdgpu_top not found; amdgpu_top keeps its own colors"
 fi
 
+# Radius (Earendil's model gateway for Pi) in the agents panel. Omarchy has no
+# collector for it and only runs the ones in its own bin, so a timer writes the
+# record the panel reads, at the panel's own 15-minute interval.
+if [ -f "$SCRIPT_DIR/workstation/scripts/omarchy-agent-usage-radius" ]; then
+  cp "$SCRIPT_DIR/workstation/scripts/omarchy-agent-usage-radius" ~/.local/bin/omarchy-agent-usage-radius
+elif [ -f ~/.yadrlite/workstation/scripts/omarchy-agent-usage-radius ]; then
+  cp ~/.yadrlite/workstation/scripts/omarchy-agent-usage-radius ~/.local/bin/omarchy-agent-usage-radius
+else
+  log "WARNING: workstation/scripts/omarchy-agent-usage-radius not found; no Radius usage in the agents panel"
+fi
+if [ -f ~/.local/bin/omarchy-agent-usage-radius ]; then
+  chmod +x ~/.local/bin/omarchy-agent-usage-radius
+  mkdir -p ~/.config/systemd/user
+  cat >~/.config/systemd/user/yadrlite-radius-usage.service <<'EOF'
+[Unit]
+Description=Update Radius usage in the Omarchy agents panel
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/omarchy-agent-usage-radius --write
+Nice=19
+EOF
+  cat >~/.config/systemd/user/yadrlite-radius-usage.timer <<'EOF'
+[Unit]
+Description=Update Radius usage in the Omarchy agents panel every 15 minutes
+
+[Timer]
+OnStartupSec=1min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl --user daemon-reload
+  systemctl --user enable --now yadrlite-radius-usage.timer
+fi
+
 # Volume keys: one knob up to 200%. Omarchy 4's native omarchy-audio-output-volume
 # moves the same physical sink but clamps at 100%, so the keys are overridden. A tiny
 # wrapper pairs the volume change with Omarchy's native OSD (omarchy-osd), which

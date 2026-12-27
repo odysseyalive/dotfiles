@@ -1,0 +1,241 @@
+#!/usr/bin/python3
+# omarchy:summary=Print the Radius usage record as JSON
+# omarchy:args=[--force] [--limits-only] [--write]
+# omarchy:hidden=true
+"""Collect Radius usage into one display-ready JSON record.
+
+Radius (https://radius.earendil.com) is Earendil's model gateway for Pi, and
+Omarchy has no collector for it. Tokens and prompts come from pi's session
+files. Membership credit, budgets and the pay-as-you-go balance come from the
+Radius API, asked with the sign-in pi keeps, which is only ever read: pi
+renews it the next time it runs.
+
+omarchy-agent-usage-update only runs the collectors in Omarchy's own bin, but
+the agents panel shows any record in its usage directory. `--write` puts this
+one there; the yadrlite-radius-usage timer runs it. If Omarchy ships a Radius
+collector of its own, `--write` leaves the record to that one.
+"""
+
+import argparse
+import hashlib
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+OMARCHY_PATH = os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy"
+os.environ["OMARCHY_PATH"] = OMARCHY_PATH
+
+# The shared collector plumbing ships with the agents panel.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(OMARCHY_PATH, "shell", "plugins", "agents"))
+from collectors import (  # noqa: E402
+  HttpError,
+  LimitsCache,
+  Stats,
+  base_record,
+  cached_scan,
+  emit,
+  finite,
+  obj,
+  open_json,
+  pi_session_roots,
+  read_json,
+  scan_max_age,
+  scan_pi_sessions,
+  trusted_endpoint,
+  write_json,
+)
+
+AGENT_ID = "radius"
+AGENT_NAME = "Radius"
+GATEWAY = "https://radius.pi.dev"
+AUTH_HELP = "Run `pi auth login radius`, or set RADIUS_API_KEY, to read its credit."
+REFUSED_HELP = "Radius refused the sign-in. Run `pi auth login radius` again, or use a RADIUS_API_KEY with the Read organization scope."
+LAPSED_HELP = "Pi renews its Radius sign-in the next time it uses Radius. The last known numbers are shown."
+PERIODS = {"five_hours": "5h", "day": "Daily", "week": "Weekly", "month": "Monthly"}
+
+
+# ------------------------------------------------------------- local stats
+
+
+def billed_here(provider, model, entry):
+  return provider == AGENT_ID
+
+
+def local_stats():
+  stats = Stats()
+  rows, complete = scan_pi_sessions(r'"provider"\s*:\s*"radius"', billed_here)
+  for row in rows:
+    stats.add_row(row, row.model or AGENT_ID)
+  return {"hasLocalStats": bool(stats.sessions), **stats.snapshot_with_spend()}, complete
+
+
+# ------------------------------------------------------------- credentials
+
+
+# The token, the gateway it belongs to, and whether it has lapsed.
+def credential():
+  key = os.environ.get("RADIUS_API_KEY", "").strip()
+  if key:
+    return key, GATEWAY, False
+  agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR") or "~/.pi/agent").expanduser()
+  entry = obj(read_json(agent_dir / "auth.json").get(AGENT_ID))
+  gateway = str(entry.get("gateway") or GATEWAY).rstrip("/")
+  if entry.get("type") == "oauth":
+    return str(entry.get("access") or ""), gateway, finite(entry.get("expires")) <= time.time() * 1000
+  key = str(entry.get("key") or "").strip()
+  # pi also takes a $ENV_VAR or a !command here; those stay pi's to resolve.
+  return ("" if key[:1] in ("$", "!") else key), gateway, False
+
+
+# ------------------------------------------------------------------ credit
+
+
+def window(label, used, limit, resets_at):
+  used, limit = finite(used), finite(limit)
+  if limit <= 0:
+    return None
+  return {"label": label, "title": label, "percent": max(0.0, min(1.0, used / limit)), "resetsAt": str(resets_at or "")}
+
+
+# The caller's own seat; the answer lists everyone's in the organization.
+def membership_part(data, principal):
+  seat = next((obj(s) for s in data.get("seats") or [] if obj(s).get("principal_id") == principal), None)
+  if seat is None:
+    return "", None
+  tier = next((obj(t) for t in data.get("tiers") or [] if obj(t).get("id") == seat.get("tier")), {})
+  allowance = seat.get("allowance", tier.get("monthly_allowance"))
+  resets_at = obj(data.get("membership")).get("current_period_end")
+  return str(tier.get("label") or seat.get("tier") or ""), window("Monthly", seat.get("used"), allowance, resets_at)
+
+
+# A budget caps each member, the whole group, or both.
+def budget_windows(data):
+  windows = []
+  for item in obj(data.get("overview")).get("budgets") or []:
+    budget = obj(obj(item).get("budget"))
+    if not budget.get("enabled"):
+      continue
+    for limit in obj(item).get("limits") or []:
+      name = f"{budget.get('name') or 'Budget'} {PERIODS.get(obj(limit).get('period'), '')}".strip()
+      for part, suffix in (("perMember", ""), ("shared", " (shared)")):
+        cap = obj(obj(limit).get(part))
+        if cap and cap.get("used") is not None:
+          windows.append(window(name + suffix, cap["used"], cap.get("limit"), cap.get("resetAt")))
+  return windows
+
+
+def fetch_credit(token, gateway):
+  def get(path):
+    request = urllib.request.Request(gateway + "/v1" + path, headers={
+      "Authorization": "Bearer " + token,
+      "Accept": "application/json",
+      "User-Agent": "omarchy-agent-usage-radius",
+    })
+    data = open_json(request, timeout=8)
+    if not isinstance(data, dict) or data.get("ok") is not True:
+      raise HttpError()
+    return data
+
+  context = get("/context")
+  principal = str(obj(context.get("actor")).get("principal_id") or "")
+  organization = str(obj(context.get("organization")).get("id") or "")
+  if not principal or not organization:
+    raise HttpError()
+  base = "/organizations/" + urllib.parse.quote(organization, safe="")
+
+  tier, membership = membership_part(get(base + "/billing/membership"), principal)
+  # Without a selection an owner is told the average of everyone's usage.
+  selection = urllib.parse.urlencode({"selection": "principal", "principalId": principal})
+  budgets = budget_windows(get(f"{base}/budgets/usage?{selection}"))
+  balance = get(base + "/billing/balance")
+  available = finite(obj(balance.get("balance")).get("available"))
+
+  credit = {"tierLabel": tier, "limits": [w for w in [membership, *budgets] if w]}
+  # A member with no pay-as-you-go credit isn't out of credit, so an empty
+  # balance is only worth a line without a membership.
+  if not tier or available > 0:
+    credit["balance"] = {"remaining": available, "funded": 0, "spent": 0, "currency": balance.get("currency") or "USD", "estimated": False}
+  return credit
+
+
+def collect_credit(force):
+  token, gateway, lapsed = credential()
+  if not token:
+    return {}, False
+  if not trusted_endpoint(gateway):
+    return {"usageStatusText": "Balance unavailable", "authHelpText": "The Radius gateway must use HTTPS."}, True
+
+  # One file, marked with whose answer it holds: pi's token changes with every
+  # renewal, and a file for each would pile up.
+  owner = hashlib.sha256(f"{gateway}\n{token}".encode()).hexdigest()[:16]
+  cache = LimitsCache(AGENT_ID)
+  ours = cache.data.get("owner") == owner
+  failure = {}
+  if not (ours and cache.fresh(force, allow_empty=True)):
+    if lapsed:
+      failure = {"usageStatusText": "Limits paused", "authHelpText": LAPSED_HELP}
+    else:
+      try:
+        credit = fetch_credit(token, gateway)
+        cache.save(credit.pop("limits"), only_if_newer=True, owner=owner, **credit)
+        ours = True
+      except HttpError as error:
+        if error.status in (401, 403):
+          failure = {"usageStatusText": "Sign-in expired", "authHelpText": REFUSED_HELP}
+        elif not ours:
+          failure = {"usageStatusText": "Balance unavailable", "authHelpText": "Couldn't read credit from Radius. Local stats are still shown."}
+        failure["retryAdvised"] = bool(error.transport)
+        failure["limitsStale"] = ours
+  if lapsed and failure:
+    failure["limitsStale"] = ours
+
+  result = {}
+  if ours:
+    result = {"limits": cache.limits, "limitsFetchedAt": cache.fetched_at, "tierLabel": cache.data.get("tierLabel") or ""}
+    balance = cache.data.get("balance")
+    if balance:
+      result["balance"] = balance
+      if not result["tierLabel"] and finite(balance.get("remaining")) <= 0:
+        result.update(usageStatusText="Out of credits", authHelpText="Add credit or start a membership on the Radius Billing page.")
+  result.update(failure)
+  return result, True
+
+
+# ------------------------------------------------------------------ record
+
+
+def main():
+  parser = argparse.ArgumentParser(description="Print the Radius usage record as JSON")
+  parser.add_argument("--force", action="store_true", help="rescan sessions and ask Radius again, ignoring caches")
+  parser.add_argument("--limits-only", action="store_true", help="reuse a recent local scan; only the credit must be fresh")
+  parser.add_argument("--write", action="store_true", help="write the record where the agents panel reads it, instead of printing it")
+  args = parser.parse_args()
+
+  if args.write and os.path.exists(os.path.join(OMARCHY_PATH, "bin", "omarchy-agent-usage-radius")):
+    print("Omarchy ships its own Radius collector now; leaving the record to it.", file=sys.stderr)
+    return
+
+  stats = cached_scan(AGENT_ID, pi_session_roots(), scan_max_age(args.force, args.limits_only), local_stats)
+  credit, signed_in = collect_credit(args.force)
+  in_use = bool(stats.get("hasLocalStats"))
+  record = base_record(AGENT_ID, AGENT_NAME, ready=signed_in or in_use)
+  record.update(stats)
+  record.update(credit)
+  if in_use and not signed_in:
+    record.update(usageStatusText="Waiting for auth", authHelpText=AUTH_HELP)
+
+  if not args.write:
+    emit(record)
+    return
+  state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+  usage_dir = state / "omarchy" / "agents" / "usage"
+  usage_dir.mkdir(parents=True, exist_ok=True)
+  write_json(usage_dir / f"{AGENT_ID}.json", record)
+
+
+if __name__ == "__main__":
+  main()
