@@ -1,0 +1,82 @@
+#!/bin/bash
+# Turn the Omarchy agents bar icon red only for the default agent.
+#
+# Omarchy lights the icon when any agent in the panel is nearly out, so one
+# spent plan nobody is using keeps it red. This clones the built-in agents
+# plugin into ~/.config/omarchy/plugins and patches the clone to look only at
+# the default agent (the filled star, `omarchy default agent`). With no default
+# set, any agent lights it, as in Omarchy. The panel's own rows stay red.
+#
+# Run by workstation/omarchy-latest and by Omarchy's post-update hook: each run
+# starts from the current built-in code, so Omarchy's own fixes still arrive.
+# When the patch no longer fits that code, the built-in plugin goes back in.
+#
+# Usage: agents-icon-default [--undo]
+set -euo pipefail
+
+src="${OMARCHY_PATH:-/usr/share/omarchy}/shell/plugins/agents"
+id="${USER:-$(id -un)}.agents"
+dir=~/.config/omarchy/plugins/$id
+
+# Disabling a clone gives its place in the bar back to the built-in. The shell
+# saves that a moment later, so the clone's files stay until the bar has let go.
+use_builtin() {
+  [ -d "$dir" ] || return 0
+  omarchy-plugin-disable "$id" >/dev/null 2>&1 || true
+  for _ in {1..40}; do
+    grep -qF "\"$id\"" ~/.config/omarchy/shell.json || break
+    sleep 0.1
+  done
+  if grep -qF "\"$id\"" ~/.config/omarchy/shell.json; then
+    echo "agents icon: the bar still uses $id, so it stays (is the shell running?)" >&2
+    return 0
+  fi
+  rm -rf "$dir"
+  omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true
+}
+
+if [ "${1:-}" = "--undo" ]; then
+  use_builtin
+  echo "agents icon: back to the built-in plugin"
+  exit 0
+fi
+
+[ -f "$src/Panel.qml" ] || { echo "agents icon: no agents plugin in this Omarchy" >&2; exit 1; }
+
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+cp -aL "$src/." "$stage/"
+
+# A clone has no ../panels beside it, so point those imports at Omarchy's own.
+sed -i "s|^import \"\.\./|import \"file://${src%/*}/|" "$stage/Panel.qml"
+
+# The check goes at the top of the icon's loop over the agents.
+patch='      if (usage.defaultAgent !== "" \&\& !starred(providers[i], providers[i].account)) continue'
+sed -i "/^  readonly property bool alarming: {\$/,/^  }\$/ s|^    for (var i = 0; i < providers.length; i++) {\$|&\n$patch|" "$stage/Panel.qml"
+
+if [ "$(grep -cF 'if (usage.defaultAgent !== "" && !starred(providers[i], providers[i].account)) continue' "$stage/Panel.qml")" != 1 ] ||
+  ! grep -q '^  function starred(provider, account) {$' "$stage/Panel.qml" ||
+  grep -q '^import "\.\./' "$stage"/*.qml; then
+  echo "agents icon: the patch no longer matches Omarchy's code; going back to the built-in plugin" >&2
+  use_builtin
+  exit 1
+fi
+
+# clonedFrom sends calls meant for omarchy.agents to the clone.
+jq --arg id "$id" '.id = $id | .omarchy = ((.omarchy // {}) + {clonedFrom: "omarchy.agents"})' \
+  "$src/manifest.json" >"$stage/manifest.json"
+
+if ! diff -rq "$stage" "$dir" >/dev/null 2>&1; then
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  cp -a "$stage/." "$dir/"
+  omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true
+fi
+
+# The shell finds a new plugin a moment after the rescan.
+for _ in {1..40}; do
+  omarchy-plugin-enable "$id" >/dev/null 2>&1 && exit 0
+  sleep 0.1
+done
+echo "agents icon: could not enable $id (is the shell running?)" >&2
+exit 1

@@ -1888,6 +1888,30 @@ if [ -f "$_notif_src/Service.qml" ] && command -v omarchy-plugin-clone >/dev/nul
   fi
 fi
 
+# The agents bar icon turns red only for the default agent. Omarchy lights it
+# when any agent in the panel is nearly out, used or not. agents-icon-default
+# patches a clone of the plugin, the way the notification timing above does, and
+# runs again after each Omarchy update so the clone keeps up with the built-in.
+log "limiting the agents icon's red to the default agent"
+if [ -f "$SCRIPT_DIR/workstation/scripts/agents-icon-default" ]; then
+  cp "$SCRIPT_DIR/workstation/scripts/agents-icon-default" ~/.local/bin/agents-icon-default
+elif [ -f ~/.yadrlite/workstation/scripts/agents-icon-default ]; then
+  cp ~/.yadrlite/workstation/scripts/agents-icon-default ~/.local/bin/agents-icon-default
+else
+  log "WARNING: workstation/scripts/agents-icon-default not found; any agent can turn the icon red"
+fi
+if [ -f ~/.local/bin/agents-icon-default ]; then
+  chmod +x ~/.local/bin/agents-icon-default
+  mkdir -p ~/.config/omarchy/hooks/post-update.d
+  cat >~/.config/omarchy/hooks/post-update.d/50-yadrlite-agents-icon <<'EOF'
+#!/bin/bash
+# Installed by YADRLite workstation/omarchy-latest. See ~/.local/bin/agents-icon-default.
+~/.local/bin/agents-icon-default
+EOF
+  chmod +x ~/.config/omarchy/hooks/post-update.d/50-yadrlite-agents-icon
+  ~/.local/bin/agents-icon-default || log "WARNING: the agents icon fix is not active (see above)"
+fi
+
 # Screenshots save straight into ~/Pictures, not ~/Pictures/Screenshots.
 # Omasnap reads OMASNAP_SCREENSHOT_DIR; Omarchy's place for desktop-wide
 # variables is ~/.config/uwsm/env.d (read at login, so keep the syntax plain).
