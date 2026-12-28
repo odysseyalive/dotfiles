@@ -37,4 +37,5 @@ emacs.d/wl-tmp/
 
 # Local agent/planning working dirs
 .opencode/
+.pi/
 plan/
