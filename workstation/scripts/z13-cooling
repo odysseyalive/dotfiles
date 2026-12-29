@@ -1,0 +1,54 @@
+#!/bin/bash
+# Keep the ASUS ROG Flow Z13 (GZ302) cool: a fan curve and a 40 W limit in z13ctl.
+#
+# ASUS's automatic curve in balanced mode ends at 40%, so long work sits at the
+# 85 C limit. The firmware then sends event 0x6d, which Linux only logs as
+# "asus_wmi: Unknown key code 0x6d", and on 2026-12-26 and 12-29 the power went
+# about 2.5 minutes later. With this curve and 40 W, 30 minutes of full processor
+# load stayed under 69 C, cover open and closed. Graphics load is not tested.
+#
+# z13ctl's daemon keeps both in force whatever runs, so this only fills in what
+# its "custom" profile lacks: a curve or limit you saved yourself stays. Run by
+# workstation/omarchy-latest and by Omarchy's post-boot hook, since z13ctl is not
+# usable until the first login after it is installed.
+#
+# Usage: z13-cooling
+# Undo:  rm ~/.config/omarchy/hooks/post-boot.d/50-yadrlite-z13-cooling
+#        z13ctl fancurve --reset; z13ctl tdp --reset
+set -uo pipefail
+
+curve="48:8%,54:12%,59:22%,63:40%,67:60%,71:78%,75:92%,79:100%"
+watts=40
+
+omarchy-hw-asus-rog && omarchy-hw-match "GZ302" || exit 0
+
+# The hook can run before the daemon answers.
+for _ in {1..20}; do
+  active=$(z13ctl profile --get 2>/dev/null) && break
+  sleep 0.5
+done
+active=${active%%[[:space:]]*}
+[ -n "$active" ] || { echo "z13 cooling: z13ctl does not answer yet; it is tried again at the next boot" >&2; exit 1; }
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/z13ctl/state.json
+saved() { jq -e ".custom_profiles.custom$1" "$state" >/dev/null 2>&1; }
+
+# Without a saved "custom" profile, z13ctl makes one from the firmware profile in
+# use and switches to it. Otherwise it is edited by name, which leaves any other
+# active profile alone.
+target=()
+if saved ""; then
+  [ "$active" = custom ] || target=(--profile custom)
+elif [[ ! $active =~ ^(quiet|balanced|performance)$ ]]; then
+  echo "z13 cooling: profile $active is active; nothing changed" >&2
+  exit 0
+fi
+
+rc=0
+if ! saved .tdp; then
+  z13ctl tdp --set "$watts" "${target[@]}" >/dev/null && echo "z13 cooling: power limit set to $watts W" || rc=1
+fi
+if ! saved .fan_curve; then
+  z13ctl fancurve --set "$curve" "${target[@]}" >/dev/null && echo "z13 cooling: fan curve set" || rc=1
+fi
+exit "$rc"

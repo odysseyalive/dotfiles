@@ -215,6 +215,29 @@ SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="18c6", ENV{ID_U
     sudo systemctl start asusd
     log "GZ302: asusd AC/battery profile switching off; z13ctl owns the profile"
   fi
+  # Fan curve and 40 W limit, against the power cuts under long load (see
+  # z13-cooling). On a fresh install z13ctl answers only after the next login, so
+  # the post-boot hook finishes the job.
+  log "GZ302: setting the fan curve and power limit"
+  mkdir -p ~/.local/bin
+  if [ -f "$SCRIPT_DIR/workstation/scripts/z13-cooling" ]; then
+    cp "$SCRIPT_DIR/workstation/scripts/z13-cooling" ~/.local/bin/z13-cooling
+  elif [ -f ~/.yadrlite/workstation/scripts/z13-cooling ]; then
+    cp ~/.yadrlite/workstation/scripts/z13-cooling ~/.local/bin/z13-cooling
+  else
+    log "WARNING: workstation/scripts/z13-cooling not found; the fans stay on ASUS's automatic curve"
+  fi
+  if [ -f ~/.local/bin/z13-cooling ]; then
+    chmod +x ~/.local/bin/z13-cooling
+    mkdir -p ~/.config/omarchy/hooks/post-boot.d
+    cat >~/.config/omarchy/hooks/post-boot.d/50-yadrlite-z13-cooling <<'EOF'
+#!/bin/bash
+# Installed by YADRLite workstation/omarchy-latest. See ~/.local/bin/z13-cooling.
+~/.local/bin/z13-cooling
+EOF
+    chmod +x ~/.config/omarchy/hooks/post-boot.d/50-yadrlite-z13-cooling
+    ~/.local/bin/z13-cooling || log "GZ302: the fan curve is not set yet; reboot to finish"
+  fi
 fi
 # NVIDIA and CUDA only where an NVIDIA GPU can be present. The T490 drives a
 # Thunderbolt Quadro that disappears whenever the eGPU is powered off, so

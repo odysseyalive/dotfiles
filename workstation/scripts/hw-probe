@@ -172,6 +172,13 @@ run "acpi wakeup" cat /proc/acpi/wakeup
   printf 'last wake IRQ: %s\n' "$(cat /sys/power/pm_wakeup_irq 2>/dev/null || echo none)"
 } >&3
 run "asusd" systemctl status --no-pager asusd
+# A long stay at the 85 C limit sends event 0x6d and can end in a power cut
+# (z13-cooling). The active curve shows whether that fix is in force.
+if have z13ctl; then
+  run "z13ctl status" z13ctl status
+  run "z13ctl fan curve" z13ctl fancurve --get
+fi
+run "heat warnings (0x6d), this boot" bash -c "journalctl -k -b 0 --no-pager 2>/dev/null | grep -c 'Unknown key code 0x6d'"
 if have asusctl; then run "asusctl profile" asusctl profile -p; fi
 
 section "Wi-Fi and Bluetooth modules"
