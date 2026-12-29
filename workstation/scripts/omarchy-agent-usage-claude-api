@@ -1,0 +1,121 @@
+#!/usr/bin/python3
+# omarchy:summary=Print the Claude API usage record as JSON
+# omarchy:args=[--balance <usd>] [--force] [--write]
+# omarchy:hidden=true
+"""Collect Claude API spend into one display-ready JSON record.
+
+Omarchy's Claude collector covers the claude.ai plan. This one covers the
+prepaid Console credit an API key spends. Anthropic reports cost only to
+organization accounts, not individual ones, and has no documented endpoint
+for the credit left. So the spend is what pi, omp and opencode wrote beside
+each reply on this machine, and the credit left is counted down from the
+balance the Console showed when `--balance` was last given. API use from
+anywhere else is not seen until the next `--balance`.
+
+`--write` puts the record where the agents panel reads it; the
+yadrlite-claude-api-usage timer runs it. If Omarchy ships a collector of its
+own, `--write` leaves the record to that one.
+"""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+OMARCHY_PATH = os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy"
+os.environ["OMARCHY_PATH"] = OMARCHY_PATH
+
+# The shared collector plumbing ships with the agents panel.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(OMARCHY_PATH, "shell", "plugins", "agents"))
+from collectors import (  # noqa: E402
+  Stats,
+  base_record,
+  cached_scan,
+  config_home,
+  emit,
+  finite,
+  obj,
+  opencode_db,
+  pi_session_roots,
+  read_json,
+  scan_max_age,
+  scan_opencode,
+  scan_pi_sessions,
+  write_json,
+)
+
+AGENT_ID = "claude-api"
+AGENT_NAME = "Claude API"
+SETTINGS = config_home() / "yadrlite" / "claude-api.json"
+TOP_UP_HELP = "The credit entered is used up. Run `omarchy-agent-usage-claude-api --balance <usd>` with what the Console shows."
+
+
+# pi can also use a claude.ai sign-in, which spends the plan and not credit.
+def pays_with_key():
+  agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR") or "~/.pi/agent").expanduser()
+  return obj(read_json(agent_dir / "auth.json").get("anthropic")).get("type") != "oauth"
+
+
+def billed_here(provider, model, entry):
+  return provider == "anthropic"
+
+
+# Only dollars: Omarchy's Claude record already counts these tokens.
+def scan():
+  pi_rows, pi_complete = scan_pi_sessions(r'"provider"\s*:\s*"anthropic"', billed_here)
+  db_rows, db_complete = scan_opencode(['anthropic"'], billed_here)
+  stats = Stats()
+  for row in pi_rows + db_rows:
+    stats.add_row(row, row.model or AGENT_ID)
+  total = round(sum(finite(row.cost) for row in pi_rows + db_rows), 4)
+  return {"spend": stats.spend(), "total": total}, pi_complete and db_complete
+
+
+def main():
+  parser = argparse.ArgumentParser(description="Print the Claude API usage record as JSON")
+  parser.add_argument("--balance", type=float, metavar="USD", help="the credit the Claude Console shows now, to count down from")
+  parser.add_argument("--force", action="store_true", help="rescan sessions, ignoring the cache")
+  parser.add_argument("--limits-only", action="store_true", help=argparse.SUPPRESS)
+  parser.add_argument("--write", action="store_true", help="write the record where the agents panel reads it, instead of printing it")
+  args = parser.parse_args()
+
+  if args.write and os.path.exists(os.path.join(OMARCHY_PATH, "bin", "omarchy-agent-usage-claude-api")):
+    print("Omarchy ships its own Claude API collector now; leaving the record to it.", file=sys.stderr)
+    return
+
+  setting = args.balance is not None
+  sources = [*pi_session_roots(), opencode_db()]
+  costs, complete = cached_scan(AGENT_ID, sources, scan_max_age(args.force or setting, args.limits_only), scan, with_complete=True)
+  if setting:
+    if not complete:
+      sys.exit("Couldn't read every session, so the balance was not saved.")
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    write_json(SETTINGS, {"balance": args.balance, "spentBefore": costs["total"]})
+
+  record = base_record(AGENT_ID, AGENT_NAME)
+  spend = costs.get("spend") if pays_with_key() else None
+  if spend:
+    record.update(ready=True, spend=spend)
+  settings = read_json(SETTINGS)
+  funded = finite(settings.get("balance"))
+  if funded > 0:
+    spent = max(0.0, costs["total"] - finite(settings.get("spentBefore")))
+    remaining = max(0.0, funded - spent)
+    record.update(ready=True, balance={"remaining": round(remaining, 4), "funded": funded, "spent": round(spent, 4), "currency": "USD", "estimated": True})
+    # The panel hides the spend beside a balance, so the label carries it.
+    record["tierLabel"] = f"≈${spend['amount'] if spend else 0:,.2f} in 30 days"
+    if remaining <= 0:
+      record.update(usageStatusText="Out of credits", authHelpText=TOP_UP_HELP)
+
+  if not (args.write or setting):
+    emit(record)
+    return
+  state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+  usage_dir = state / "omarchy" / "agents" / "usage"
+  usage_dir.mkdir(parents=True, exist_ok=True)
+  write_json(usage_dir / f"{AGENT_ID}.json", record)
+
+
+if __name__ == "__main__":
+  main()

@@ -62,6 +62,9 @@ if [ "$(grep -cF 'if (usage.defaultAgent !== "" && !starred(providers[i], provid
   exit 1
 fi
 
+# Marks go by record id; the Claude API's record shares Claude's.
+[ -e "$stage/assets/claude-api.svg" ] || cp "$stage/assets/claude.svg" "$stage/assets/claude-api.svg" 2>/dev/null || true
+
 # clonedFrom sends calls meant for omarchy.agents to the clone.
 jq --arg id "$id" '.id = $id | .omarchy = ((.omarchy // {}) + {clonedFrom: "omarchy.agents"})' \
   "$src/manifest.json" >"$stage/manifest.json"
