@@ -404,6 +404,22 @@ elif [ -f ~/.config/hypr/input.conf ]; then
   sed -i 's/^\([[:space:]]*\)natural_scroll[[:space:]]*=.*/\1natural_scroll = true/' ~/.config/hypr/input.conf
 fi
 
+# The Z13's "Asus WMI hotkeys" device sends a stray event (0xe9, which the kernel
+# logs as an unknown key code) about once a minute, and up to six times a second
+# under load. Hyprland 0.57 ends a window drag on any key event, so on 2026-12-29
+# windows could no longer be moved or resized with the pointer. z13ctl reads the
+# side button from the device itself, so that keeps working. No signature check:
+# the load that brings it out is not there while this runs.
+if omarchy-hw-asus-rog && omarchy-hw-match "GZ302" && [ -f ~/.config/hypr/input.lua ]; then
+  log "GZ302: Hyprland ignores the Asus WMI hotkeys device, which breaks window drags"
+  sed -i '/^-- yadrlite: Asus WMI hotkeys off$/,/^hl.device({ name = "asus-wmi-hotkeys".*$/d' ~/.config/hypr/input.lua
+  cat >>~/.config/hypr/input.lua <<'EOL'
+-- yadrlite: Asus WMI hotkeys off
+-- It sends stray key events under load, and any key event ends a window drag.
+hl.device({ name = "asus-wmi-hotkeys", enabled = false })
+EOL
+fi
+
 # Screen scale: the Samsung S34J55x ultrawide at 1.25x. The laptop panel keeps
 # Omarchy's own scale (2 on the GZ302). 1.2 was asked for, but Hyprland only
 # takes a scale that divides 3440x1440 evenly and turns 1.2 into 1.25; the next
