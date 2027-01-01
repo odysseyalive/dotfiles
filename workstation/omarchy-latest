@@ -238,6 +238,15 @@ EOF
     chmod +x ~/.config/omarchy/hooks/post-boot.d/50-yadrlite-z13-cooling
     ~/.local/bin/z13-cooling || log "GZ302: the fan curve is not set yet; reboot to finish"
   fi
+  # The MT7925 Wi-Fi stopped answering scan commands ("Message 00020016 timeout")
+  # and its driver restarted it, dropping the link for 3 to 10 s: six times on
+  # 2027-01-01, during long transfers. PCIe power saving (ASPM L1) is the
+  # suspect: https://github.com/CachyOS/distribution/issues/685. The driver reads
+  # the option when it loads. Undo: delete the file and reboot.
+  if [ ! -f /etc/modprobe.d/mt7925e.conf ]; then
+    echo 'options mt7925e disable_aspm=1' | sudo tee /etc/modprobe.d/mt7925e.conf >/dev/null
+    log "GZ302: Wi-Fi card PCIe power saving off from the next reboot"
+  fi
 fi
 # NVIDIA and CUDA only where an NVIDIA GPU can be present. The T490 drives a
 # Thunderbolt Quadro that disappears whenever the eGPU is powered off, so
